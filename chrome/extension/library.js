@@ -12,6 +12,85 @@ const make = (tag, text, cls) => {
   return element;
 };
 
+for (const id of ['target','language','source']) {
+  const el = $(id);
+  if (id !== 'source') el.replaceChildren();
+  for (const [code,name] of Object.entries(HN.languages)) {
+    if (id === 'source' && ['pt','en'].includes(code)) continue;
+    el.append(new Option(name,code));
+  }
+}
+let configuredURL = '';
+function connectionStatus(text,error = false) {
+  const el = $('connection-status');
+  el.textContent = text;
+  el.dataset.error = String(error);
+  el.hidden = !text;
+}
+async function loadConnection() {
+  const info = await HN.send({type:'connection'});
+  configuredURL = info.url;
+  $('server-url').value = info.url;
+  $('server-token').value = '';
+  $('server-token').placeholder = info.configured ? 'Token salvo neste perfil' : 'Cole o token';
+  $('forget').hidden = !info.configured;
+}
+function showConnection() {
+  const { remote, target, source } = model.prefs;
+  $('mode').textContent = remote ? 'Servidor ativo' : target === 'ko' ? 'Dicionário local' : 'Servidor desativado';
+  $('mode').dataset.on = String(remote);
+  $('disconnect').hidden = !remote;
+  $('connect').textContent = remote ? 'Testar e salvar' : 'Testar e conectar';
+  $('target-help').textContent = source === target ? 'Escolha outro idioma de origem para iniciar a leitura.' :
+    target !== 'ko' && !remote ? 'Conecte um servidor abaixo para traduzir para este idioma.' :
+    'Páginas nesse idioma ficam no original.';
+}
+$('load-connection').onclick = () => $('connection-file').click();
+$('connection-file').onchange = async e => {
+  const file = e.target.files[0];
+  e.target.value = '';
+  if (!file) return;
+  try {
+    if (file.size > 4096) throw new Error();
+    const {url,token} = JSON.parse(await file.text());
+    if (typeof url !== 'string' || !url.startsWith('https://') || typeof token !== 'string' ||
+        !/^[A-Za-z0-9._~-]{32,192}$/.test(token)) throw new Error();
+    $('server-url').value = url;
+    $('server-token').value = token;
+    connectionStatus('Confira o endereço e confirme a conexão abaixo.');
+  } catch { connectionStatus('Escolha o arquivo JSON com URL e token do servidor.',true); }
+};
+$('server-url').oninput = () => {
+  $('server-token').value = '';
+  $('server-token').placeholder = $('server-url').value === configuredURL ? 'Token salvo neste perfil' : 'Cole o token';
+};
+async function configure(action) {
+  const url = $('server-url').value.trim();
+  const token = $('server-token').value.trim();
+  const controls = [...$('connection').querySelectorAll('input,button')];
+  for (const el of controls) el.disabled = true;
+  try {
+    if (action === 'save') {
+      let value;
+      try { value = new URL(url); } catch { /* Validate below. */ }
+      if (!value || value.protocol !== 'https:' || value.username || value.password || value.search || value.hash ||
+          value.pathname !== '/') throw new Error('Informe um endereço HTTPS sem caminho ou parâmetros.');
+      if (!token && value.origin !== configuredURL) throw new Error('Digite o token para este endereço.');
+      connectionStatus('Testando a conexão com o modelo…');
+    }
+    await HN.send(action === 'save' ? {type:'configure',action,url,token} : {type:'configure',action});
+    await Promise.all([loadConnection(),load()]);
+    connectionStatus(action === 'save' ? 'Conexão confirmada. A tradução por contexto está ativa.' :
+      action === 'pause' ? 'Servidor pausado. O acesso foi mantido neste perfil.' : 'URL e token removidos deste perfil.');
+  } catch (err) { connectionStatus(err.message,true); }
+  finally { for (const el of controls) el.disabled = false; }
+}
+$('connection').onsubmit = event => { event.preventDefault(); configure('save'); };
+$('disconnect').onclick = () => configure('pause');
+$('forget').onclick = () => configure('forget');
+loadConnection().catch(err => connectionStatus(err.message,true));
+
+
 function notify(message) {
   clearTimeout(flash);
   $('feedback').textContent = message;
@@ -39,15 +118,15 @@ function row(entry) {
   const n = model.scores.get(entry.id) || 0;
   const li = make('li');
   const ko = make('span', entry.ko, 'korean');
-  ko.lang = 'ko';
-  const first = entry.pt[0] || entry.en[0];
+  ko.lang = model.prefs.target;
+  const first = entry.word || entry.pt[0] || entry.en[0];
   const source = make('div', first, 'source');
-  source.lang = entry.pt.length ? 'pt' : 'en';
+  source.lang = entry.lang || (entry.pt.length ? 'pt' : 'en');
   if (entry.pt.length && entry.en.length && entry.en[0] !== entry.pt[0]) {
     const en = make('small', entry.en[0]);
     en.lang = 'en';
     source.append(en);
-  } else if (entry.personal) source.append(make('small', entry.pt.length ? 'Português' : 'Inglês'));
+  } else if (entry.personal || entry.ai) source.append(make('small', (HN.languages[entry.lang] || 'Idioma detectado') + (entry.ai ? ' · contexto' : '')));
   if (entry.example) source.append(make('small', '“' + entry.example + '”', 'example'));
   const progress = make('div', '', 'progress');
   if (n === 100) progress.append(make('span', 'Aprendida', 'badge'));
@@ -86,18 +165,19 @@ function showWords() {
     button.setAttribute('aria-pressed', String(button.dataset.view === view));
   }
   const list = [...model.index.entries.values()].filter(item => {
+    if ((item.target || 'ko') !== model.prefs.target) return false;
     if (!filters[view](model.scores.get(item.id) || 0, item)) return false;
-    return !query || [item.ko, ...item.pt, ...item.en, item.example || ''].some(form => fold(form).includes(query));
+    return !query || [item.ko, item.word || '', ...item.pt, ...item.en, item.example || ''].some(form => fold(form).includes(query));
   });
   const rank = item => {
     if (!query) return 0;
-    if ([item.ko, ...item.pt, ...item.en].some(value => fold(value) === query)) return 0;
+    if ([item.ko, item.word || '', ...item.pt, ...item.en].some(value => fold(value) === query)) return 0;
     if (item.example && fold(item.example).includes(query)) return item.example.split(' ').length <= 2 ? 1 : 2;
     return 3;
   };
   list.sort((a, b) => rank(a) - rank(b) ||
     (view === 'progress' && model.scores.get(b.id) - model.scores.get(a.id)) ||
-    collator.compare(a.pt[0] || a.en[0], b.pt[0] || b.en[0]));
+    collator.compare(a.word || a.pt[0] || a.en[0], b.word || b.pt[0] || b.en[0]));
   page = Math.min(page, Math.max(0, Math.ceil(list.length / pageSize) - 1));
   const start = page * pageSize;
   const shown = list.slice(start, start + pageSize);
@@ -111,18 +191,19 @@ function showWords() {
     amount(list.length, 'termo', 'termos') : '';
   if (!list.length) {
     const descriptions = {
+      all: ['Seu dicionário está vazio', 'Ative o servidor nos Ajustes ou adicione uma tradução para este idioma.', 'Adicionar ao vocabulário'],
       progress: ['Comece com uma leitura', 'As palavras que permanecerem 2 segundos na tela aparecem aqui com o progresso de cada uma.', 'Testar leitura'],
-      learned: ['Sua primeira palavra', 'Deixe o mouse sobre uma palavra em coreano por meio segundo ou marque “Já sei” no dicionário.', 'Explorar dicionário'],
+      learned: ['Sua primeira palavra', 'Deixe o mouse sobre uma palavra traduzida por meio segundo ou marque “Já sei” no dicionário.', 'Explorar dicionário'],
       added: ['Traga seu próprio vocabulário', 'Selecione uma palavra ou expressão na página e abra a extensão, ou adicione a tradução aqui.', 'Adicionar ao vocabulário']
     };
-    const [title, help, label] = query ? ['Nenhuma palavra encontrada', 'Tente outra grafia ou uma das formas em coreano.', 'Limpar busca'] : descriptions[view];
+    const [title, help, label] = query ? ['Nenhuma palavra encontrada', 'Tente outra grafia ou uma das traduções.', 'Limpar busca'] : descriptions[view];
     $('empty-title').textContent = title;
     $('empty-text').textContent = help;
     $('empty-action').textContent = label;
     $('empty-action').onclick = () => {
       if (query) selectView(view);
       else if (view === 'progress') location.href = 'demo.html';
-      else if (view === 'added') openAdd();
+      else if (view === 'added' || view === 'all') openAdd();
       else selectView('all');
     };
   }
@@ -136,7 +217,8 @@ function display() {
   $('nav').href = settings ? '#palavras' : '#ajustes';
   $('nav').textContent = settings ? 'Minhas palavras' : 'Ajustes';
   if (!settings) {
-    const scores = [...model.scores.values()];
+    $('translation-column').textContent = HN.languages[model.prefs.target];
+    const scores = [...model.scores].filter(([id])=>HN.scoreTarget(id) === model.prefs.target).map(([,score])=>score);
     const learned = scores.filter(n => n === 100).length;
     const learning = scores.length - learned;
     $('summary').textContent = amount(learned, 'aprendida', 'aprendidas') + ' · ' + learning + ' em estudo';
@@ -146,7 +228,8 @@ function display() {
   }
   const prefs = model.prefs;
   $('enabled').checked = prefs.enabled;
-  for (const key of ['density', 'source', 'encounters']) $(key).value = prefs[key];
+  showConnection();
+  for (const key of ['density', 'source', 'target', 'encounters']) $(key).value = prefs[key];
   const hosts = prefs.paused.map(host => {
     const item = make('div', '', 'pref');
     const resume = make('button', 'Retomar', 'link');
@@ -170,12 +253,20 @@ const help = 'O Chrome pode baixar um pacote de idiomas. A tradução usa o text
 function stopSuggestion() {
   translation++;
   $('suggest').disabled = false;
-  $('support').textContent = 'Translator' in self ? help : 'O tradutor do Chrome não está disponível. Você pode digitar em coreano.';
+  $('support').textContent = model.prefs.remote ? 'A sugestão envia só o campo Original e os idiomas ao servidor configurado.' :
+    'Translator' in self ? help : 'Você pode digitar a tradução diretamente.';
 }
 function openAdd() {
   $('add').reset();
   $('add-error').hidden = true;
-  $('suggest').hidden = !('Translator' in self);
+  const {target,remote,source} = model.prefs;
+  $('ko').lang = target;
+  $('ko').placeholder = target === 'ko' ? '발송일' : 'Tradução';
+  $('translation-label').textContent = HN.languages[target];
+  for (const op of $('language').options) op.disabled = op.value === target;
+  $('language').value = source !== 'auto' && source !== target ? source : target === 'pt' ? 'en' : 'pt';
+  $('suggest').hidden = !remote && !('Translator' in self);
+  $('suggest').textContent = remote ? 'Sugerir com o servidor' : 'Sugerir com o tradutor do Chrome';
   stopSuggestion();
   $('dialog').showModal();
   $('word').focus();
@@ -184,8 +275,8 @@ function openAdd() {
 async function suggest() {
   const value = $('word').value.trim();
   const lang = $('language').value;
-  if (!HN.personal(lang, value, '예')) {
-    $('support').textContent = 'Use de uma a seis palavras em português ou inglês, sem pontuação.';
+  if (!HN.isLang(lang) || lang === model.prefs.target || value.length > 64 || !/^[\p{L}\p{M}]+(?:[ ’'-][\p{L}\p{M}]+){0,5}$/u.test(value)) {
+    $('support').textContent = 'Use de uma a seis palavras e escolha idiomas diferentes.';
     $('word').focus();
     return;
   }
@@ -194,14 +285,26 @@ async function suggest() {
   const status = text => { if (translation === id) $('support').textContent = text; };
   let translator;
   try {
-    const item = model.index[lang].get(HN.termKey(value));
+    const target = model.prefs.target;
+    if (model.prefs.remote) {
+      status('Consultando o servidor…');
+      const reply = await HN.send({type:'translate',revision:model.prefs.remoteRevision,target,
+        items:[{term:value,sentence:value,heading:'',source:lang}]});
+      if (translation !== id) return;
+      const answer = reply.translations?.[0];
+      if (!answer) throw new Error('Sem sugestão para essa expressão.');
+      $('ko').value = answer;
+      status('Sugestão do servidor. Confira o sentido antes de salvar.');
+      return;
+    }
+    const item = target === 'ko' && model.index[lang]?.get(HN.termKey(value));
     if (item && !$('ko').value.trim()) {
       $('ko').value = item.ko;
       status('Tradução do dicionário. Clique de novo para consultar o Chrome sobre a expressão inteira.');
       return;
     }
     status('Preparando o tradutor do Chrome…');
-    const pair = { sourceLanguage: lang, targetLanguage: 'ko' };
+    const pair = { sourceLanguage: lang, targetLanguage: target };
     if (await Translator.availability(pair) === 'unavailable') throw new Error();
     if (translation !== id) return;
     translator = await Translator.create({ ...pair, monitor(monitor) {
@@ -209,12 +312,12 @@ async function suggest() {
     } });
     if (translation !== id) return;
     const ko = await translator.translate(value);
-    const checked = HN.personal(lang, value, ko);
+    const checked = HN.personal(lang, value, ko, target);
     if (!checked) throw new Error();
     if (translation === id) $('ko').value = checked.ko;
     status('Sugestão do Chrome. Confira o sentido antes de salvar.');
-  } catch {
-    status('O Chrome não conseguiu sugerir uma tradução. Digite em coreano ou tente novamente.');
+  } catch (error) {
+    status(model.prefs.remote ? error.message : 'O Chrome não conseguiu sugerir uma tradução. Tente novamente.');
   } finally {
     translator?.destroy();
     if (translation === id) $('suggest').disabled = false;
@@ -228,9 +331,9 @@ $('suggest').onclick = suggest;
 for (const key of ['word', 'language', 'ko']) $(key).oninput = stopSuggestion;
 $('add').onsubmit = async event => {
   event.preventDefault();
-  const item = HN.personal($('language').value, $('word').value, $('ko').value);
+  const item = HN.personal($('language').value, $('word').value, $('ko').value, model.prefs.target);
   try {
-    if (!item) throw new Error('Use de uma a seis palavras sem pontuação e uma tradução curta em hangul.');
+    if (!item) throw new Error('Confira o idioma, o original e a tradução. Use de uma a seis palavras.');
     await HN.send({ type: 'add', item, learned: $('learned').checked });
     $('dialog').close();
     await load();
@@ -251,10 +354,10 @@ function turn(delta) {
 }
 $('prev').onclick = () => turn(-1);
 $('next').onclick = () => turn(1);
-for (const key of ['density', 'encounters', 'enabled', 'source']) {
+for (const key of ['density', 'encounters', 'enabled', 'source', 'target']) {
   $(key).onchange = event => {
     const el = event.target;
-    const v = key === 'enabled' ? el.checked : key === 'source' ? el.value : Math.round(Number(el.value));
+    const v = key === 'enabled' ? el.checked : ['source','target'].includes(key) ? el.value : Math.round(Number(el.value));
     change({ type: 'settings', patch: { [key]: v } });
   };
 }
@@ -298,7 +401,7 @@ load().then(async () => {
   openAdd();
   if (!selection) return;
   $('word').value = selection.word;
-  $('language').value = selection.lang;
+  if (HN.isLang(selection.lang) && selection.lang !== model.prefs.target) $('language').value = selection.lang;
   $('ko').value = selection.ko || '';
   $('ko').focus();
 });

@@ -7,3 +7,8 @@ xcuserdata/
 DerivedData/
 *.dSYM/
 *.xcarchive/
+.env
+.env.*
+conexao.json
+credentials.json
+*.token

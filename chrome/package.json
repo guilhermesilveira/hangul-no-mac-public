@@ -1,11 +1,12 @@
 {
   "name": "hangul-na-web",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
-  "description": "Aprenda coreano enquanto lê em português e inglês.",
+  "description": "Aprenda idiomas durante a leitura com tradução contextual opcional.",
   "scripts": {
-    "test": "node --test tests/core.test.cjs",
-    "test:browser": "node tests/browser.cjs",
+    "test": "node --test tests/core.test.cjs tests/remote.test.cjs",
+    "test:browser": "node tests/browser.cjs && node tests/remote-browser.cjs",
+    "test:server": "node --test ../server/test.mjs",
     "package": "node scripts/package.cjs"
   },
   "devDependencies": {

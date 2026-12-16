@@ -34,11 +34,11 @@
         </div>
         <label class="search">
           <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
-          <input id="query" type="search" placeholder="Buscar em PT, EN ou 한국어" aria-label="Buscar no vocabulário">
+          <input id="query" type="search" placeholder="Buscar no vocabulário" aria-label="Buscar no vocabulário">
         </label>
       </div>
       <div class="list">
-        <div id="columns" class="columns"><span>Coreano</span><span>Original</span><span>Progresso</span><span></span></div>
+        <div id="columns" class="columns"><span id="translation-column">Coreano</span><span>Original</span><span>Progresso</span><span></span></div>
         <ul id="items"></ul>
         <div id="empty" hidden>
           <div class="mark" lang="ko">한</div>
@@ -53,11 +53,15 @@
     </section>
     <section id="settings" hidden>
       <h1>Ajustes de leitura</h1>
-      <p class="muted">Valem para este perfil do Chrome. O idioma de estudo é o coreano.</p>
+      <p class="muted">Valem para este perfil do Chrome. Seu progresso fica separado por idioma.</p>
       <div class="panel">
         <div class="pref">
           <div><h2>Tradução na página</h2><p>Desligue para voltar ao texto original em todas as abas.</p></div>
           <label class="switch"><input type="checkbox" id="enabled" aria-label="Trocar palavras em todos os sites"><i></i></label>
+        </div>
+        <div class="pref">
+          <div><h2>Idioma que quero aprender</h2><p id="target-help">Páginas nesse idioma ficam no original.</p></div>
+          <select id="target" aria-label="Idioma que quero aprender"></select>
         </div>
         <div class="pref">
           <div><h2>Idioma da página</h2><p>Use um idioma fixo se o site indicar a língua errada.</p></div>
@@ -72,6 +76,27 @@
           <select id="encounters" aria-label="Aprender pela leitura"><option value="20">20 aparições</option><option value="4">4 aparições</option><option value="0">Só com o mouse</option></select>
         </div>
       </div>
+      <h2 class="section-title">Servidor de tradução</h2>
+      <form id="connection" class="panel" autocomplete="off">
+        <div class="pref">
+          <div><h2 id="mode">Dicionário local</h2>
+            <p>O servidor traduz expressões pelo contexto e permite estudar outros idiomas. O modelo fica no servidor.</p>
+          </div>
+          <button type="button" id="load-connection" class="light-button">Importar conexão</button>
+          <input type="file" id="connection-file" accept=".json,application/json" hidden>
+        </div>
+        <div class="connection-fields">
+          <label>Endereço HTTPS<input id="server-url" type="url" placeholder="https://…" autocomplete="off" maxlength="512" spellcheck="false" required></label>
+          <label>Token privado<input id="server-token" type="password" autocomplete="new-password" spellcheck="false" maxlength="192" placeholder="Cole o token"></label>
+        </div>
+        <p class="disclosure">Ao conectar, você permite enviar ao servidor a expressão, um trecho curto, o título ou a seção e os idiomas nas páginas em que a leitura estiver ativa. Use apenas um servidor de confiança. URL e token ficam neste perfil e não entram no backup.</p>
+        <div class="connection-actions row">
+          <button class="button" id="connect" type="submit">Testar e conectar</button>
+          <button type="button" id="disconnect" class="light-button" hidden>Pausar servidor</button>
+          <button type="button" id="forget" class="danger" hidden>Esquecer acesso</button>
+        </div>
+        <p id="connection-status" role="status" hidden></p>
+      </form>
       <h2 class="section-title">Sites pausados</h2>
       <div class="panel" id="sites"></div>
       <h2 class="section-title">Seus dados</h2>
@@ -98,10 +123,10 @@
         <label>Idioma<select id="language"><option value="pt">Português</option><option value="en">Inglês</option></select></label>
         <label>Original<input id="word" placeholder="Ex. data de envio" autocomplete="off" maxlength="64" required></label>
       </div>
-      <label>Coreano<input id="ko" lang="ko" placeholder="발송일" autocomplete="off" maxlength="32" required></label>
+      <label><span id="translation-label">Coreano</span><input id="ko" lang="ko" placeholder="발송일" autocomplete="off" maxlength="64" required></label>
       <button type="button" class="link" id="suggest">Sugerir com o tradutor do Chrome</button>
       <p class="small muted" id="support">O Chrome pode baixar um pacote de idiomas. A tradução usa o texto do campo Original no aparelho.</p>
-      <label class="row check"><input type="checkbox" id="learned" checked>Já sei. Mostrar sempre em coreano.</label>
+      <label class="row check"><input type="checkbox" id="learned" checked>Já sei. Mostrar sempre a tradução.</label>
       <p id="add-error" class="error" role="alert" hidden></p>
       <button class="button" type="submit">Salvar tradução</button>
     </form>

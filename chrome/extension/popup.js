@@ -23,6 +23,9 @@ async function pageStatus() {
   $('tab-info').textContent = !prefs.enabled ? 'Leitura pausada em todos os sites.' :
     paused ? 'Leitura pausada neste site.' :
     !status ? 'Abra um site ou recarregue a página após instalar.' :
+    status.targetPage ? 'Esta página já está no idioma de estudo.' :
+    status.lastError ? status.lastError :
+    !prefs.remote && prefs.target !== 'ko' ? 'Conecte um servidor nos Ajustes para traduzir.' :
     status.known + status.fresh === 0 ? 'Sem palavras traduzidas neste trecho.' :
     number(status.fresh, 'nova', 'novas') + ' · ' + number(status.known, 'aprendida', 'aprendidas');
 }
@@ -34,7 +37,7 @@ async function selectionShortcut() {
   if (!item) return;
   $('selected-word').textContent = item.word;
   $('selected-ko').textContent = item.ko || '';
-  $('selected-lang').textContent = item.lang === 'en' ? 'Seleção em inglês' : 'Seleção em português';
+  $('selected-lang').textContent = HN.languages[item.lang] || 'Seleção';
   const button = $('save-selection');
   button.textContent = !item.id ? 'Adicionar ao vocabulário' : item.known ? 'Aprendida' :
     /\s/.test(item.word) ? 'Já sei esta expressão' : 'Já sei esta palavra';
@@ -52,7 +55,10 @@ async function refresh() {
   $('enabled').checked = prefs.enabled;
   $('state').textContent = prefs.enabled ? 'Ativo' : 'Pausado';
   showDensity(prefs.density);
-  const total = Object.keys(data).filter(k => k.startsWith('score:') && data[k] === 100).length;
+  $('destination').textContent = HN.languages[prefs.target] + ' · ' +
+    (prefs.remote ? 'Servidor ativo' : 'Dicionário local');
+  const total = Object.keys(data).filter(k => k.startsWith('score:') && data[k] === 100 &&
+    HN.scoreTarget(k.slice(6)) === prefs.target).length;
   $('total').textContent = number(total, 'aprendida', 'aprendidas');
   $('passive').textContent = prefs.encounters
     ? '2 s na tela valem +5% por página. Com ' + prefs.encounters + ' aparições, a palavra fica aprendida.'

@@ -1,7 +1,6 @@
 'use strict';
 
-// The reader stores scores by dictionary ID only. A short selection can be
-// added to the vocabulary explicitly, without sending its surrounding text.
+// Scoring uses vocabulary IDs. Only the optional remote reader sends context.
 (() => {
   if (!document.body || document.contentType !== 'text/html' || window.top !== window) return;
   const skip = [
@@ -89,13 +88,104 @@
     if (ready.size) schedule();
   }, { rootMargin: '320px 0px' });
 
+  // Network work stays outside the idle scan. Do not translate entire articles
+  // on navigation. Keep a single batch in flight and discard stale DOM ranges.
+  const requests = [];
+  let titles = new WeakMap();
+  let generation = 0, sending = false, lastError = '', pageLang = '', targetPage = false;
+  const onScreen = new IntersectionObserver(entries => {
+    if (!running) return;
+    for (const { target, isIntersecting } of entries) {
+      if (!isIntersecting) continue;
+      onScreen.unobserve(target);
+      const children = pending.get(target);
+      if (children) for (const node of children) ready.add(node);
+      pending.delete(target);
+    }
+    if (ready.size) schedule();
+  });
+  function current(group) {
+    return running && generation === group.rev && page === route() &&
+      group.parts.every((part, i) => part.isConnected && part.data === group.data[i] &&
+        !owners.has(part) && part.parentElement === group.parents[i] && valid(group.parents[i]) &&
+        group.parents[i].checkVisibility({checkOpacity:true,checkVisibilityCSS:true}) &&
+        HNContext.norm(group.parents[i].closest('[lang]')?.lang) === group.hint);
+  }
+  function enqueue(block, selected) {
+    const { parts, text, hint } = block;
+    const group = { parts, hint, data:parts.map(p=>p.data), parents:parts.map(p=>p.parentElement),
+      rev:generation, done:[], left:0 };
+    const article = parts[0].parentElement.closest('article, [role="article"]') || document.body;
+    if (!titles.has(article)) titles.set(article,HNContext.title(article));
+    const heading = titles.get(article);
+    for (const hit of selected) {
+      if (!hit.remote) { group.done.push(hit); continue; }
+      if (state.scores.get(hit.id) === 100) hit.allowNewSense = planner.random() * 100 < state.prefs.density;
+      const item = HNContext.request(text,hit,heading);
+      if (!item) {
+        const local = HNContext.resolve(hit, '', state, true);
+        if (local) group.done.push(local);
+        continue;
+      }
+      group.left++;
+      requests.push({ group, hit, item });
+    }
+    if (!group.left && group.done.length) render(parts,group.done);
+  }
+
+  async function pump() {
+    if (!running || sending || !visible() || !requests.length) return;
+    const batch = [];
+    while (requests.length && batch.length < 8) {
+      const job = requests.shift();
+      if (current(job.group)) batch.push(job);
+    }
+    if (!batch.length) { schedule(); return; }
+    sending = true;
+    const rev = generation;
+    const {target, remoteRevision:revision} = state.prefs;
+    let answers;
+    try {
+      const reply = await HN.send({ type:'translate', target, revision, items:batch.map(j=>j.item) });
+      if (rev !== generation) return;
+      if (reply.inactive) {
+        requests.unshift(...batch);
+        active = false;
+        refreshActivity();
+        return;
+      }
+      lastError = '';
+      answers = reply.translations;
+    } catch (err) {
+      if (rev !== generation) return;
+      lastError = err.message;
+    } finally {
+      if (rev === generation) sending = false;
+    }
+    if (rev !== generation || changedPage()) return;
+    for (let i = 0; i < batch.length; i++) {
+      const {group, hit} = batch[i];
+      if (!current(group)) continue;
+      const answer = HNContext.resolve(hit, answers?.[i], state, !answers);
+      if (answer) group.done.push(answer);
+      if (!--group.left && group.done.length) {
+        group.done.sort((a,b)=>a.start-b.start);
+        render(group.parts,group.done);
+      }
+    }
+    if (requests.length) pump();
+    if (ready.size || scan.length) schedule();
+  }
+
+
   function stage(text) {
     const parent = text.parentElement;
-    if (!parent || owners.has(text) || visited.has(text) || text.length < 2 || text.length > 32768) return;
+    if (!parent || owners.has(text) || visited.has(text) || !text.length || text.length > 32768) return;
+    if (text.length === 1 && (!state.prefs.remote || !HNContext.script(text.data))) return;
     if (text.length < 16 && !text.data.trim()) return;
     if (!pending.has(parent)) {
       pending.set(parent, new Set());
-      near.observe(parent);
+      (state.prefs.remote ? onScreen : near).observe(parent);
     }
     pending.get(parent).add(text);
   }
@@ -123,13 +213,13 @@
   }
 
   function schedule() {
-    if (scheduleId !== null || !running || document.hidden) return;
+    if (scheduleId !== null || !running || document.hidden || (state.prefs.remote && (!visible() || requests.length >= 32))) return;
     scheduleId = requestIdleCallback(work, { timeout: 160 });
   }
 
   function work(deadline) {
     scheduleId = null;
-    if (!running || document.hidden) return;
+    if (!running || document.hidden || (state.prefs.remote && !visible())) return;
     const until = performance.now() + Math.min(6, Math.max(2, deadline.timeRemaining()));
     const blocks = [];
     let size = 0, steps = 0;
@@ -142,9 +232,12 @@
           visited.add(part);
           ready.delete(part);
         }
-        const hint = parent.closest('[lang]')?.getAttribute('lang')?.toLowerCase().split(/[-_]/)[0];
-        const block = HN.analyze(parts.map(part => part.data).join(''), hint, state.prefs.source, state.index);
-        blocks.push({ parts, ...block });
+        if (state.prefs.remote && (!parent.checkVisibility({checkOpacity:true, checkVisibilityCSS:true}) ||
+            parent.closest('[aria-private], [data-private]'))) continue;
+        const hint = HNContext.norm(parent.closest('[lang]')?.lang);
+        const text = parts.map(part => part.data).join('');
+        const block = HNContext.block(text, hint, state, pageLang);
+        blocks.push({ parts, text, hint, ...block });
         size += block.size;
       }
       if (++steps >= 128 || size >= 240 || performance.now() >= until) break;
@@ -153,9 +246,11 @@
       const picked = planner.pick(blocks, state.scores);
       for (const block of blocks) {
         const hits = block.hits.filter(item => picked.has(item));
-        if (hits.length) render(block.parts, hits);
+        if (hits.some(h=>h.remote)) enqueue(block,hits);
+        else if (hits.length) render(block.parts, hits);
       }
     }
+    if (requests.length) pump();
     let done = 0;
     while (done < scan.length && steps++ < 450 && performance.now() < until) {
       if (scan[done].next().done) done++;
@@ -198,14 +293,14 @@
       fragment.append(node);
     };
     for (let i = 0; i < hits.length; i++) {
-      const { id, raw, ko, start } = hits[i];
+      const { id, raw, ko, lang, start } = hits[i];
       const tag = document.createElement('span');
-      const info = { id, raw, ko, start: offset + start, original: false };
+      const info = { id, raw, ko, lang, start: offset + start, original: false };
       words.set(tag, info);
       tag.className = 'hnw-word';
       tag.setAttribute('role', 'button');
       tag.tabIndex = 0;
-      tag.lang = 'ko';
+      tag.lang = state.prefs.target;
       tag.textContent = ko;
       tag.setAttribute('aria-pressed', 'false');
       paint(tag, info);
@@ -229,7 +324,7 @@
     const learned = state.scores.get(info.id) === 100;
     tag.dataset.hnw = info.original ? 'original' : learned ? 'known' : 'new';
     tag.setAttribute('aria-label', info.original
-      ? info.raw + ' · Mostrar coreano'
+      ? info.raw + ' · Mostrar tradução'
       : info.ko + ' · Mostrar original');
   }
 
@@ -299,7 +394,7 @@
       exposure.unobserve(tag);
       tag.removeAttribute('lang');
     } else {
-      tag.lang = 'ko';
+      tag.lang = state.prefs.target;
       if (canCount(info)) exposure.observe(tag);
     }
     tag.setAttribute('aria-pressed', String(info.original));
@@ -378,7 +473,7 @@
     const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT);
     do {
       const parent = walker.currentNode;
-      if (!parent.isConnected && pending.delete(parent)) near.unobserve(parent);
+      if (!parent.isConnected && pending.delete(parent)) { near.unobserve(parent); onScreen.unobserve(parent); }
       yield;
     } while (walker.nextNode());
   }
@@ -410,6 +505,12 @@
     let removed = false, moved = false;
     for (const mutation of mutations) {
       const target = mutation.target;
+      if (mutation.type === 'attributes' && mutation.attributeName === 'lang' && !owners.has(target) &&
+          (target === document.documentElement || valid(target))) {
+        start();
+        return;
+      }
+      if (targetPage) continue;
       if (mutation.type === 'characterData') {
         const record = owners.get(target);
         if (record && (record.anchor !== target || target.data === record.prefix)) continue;
@@ -462,6 +563,13 @@
     running = false;
     changes.disconnect();
     near.disconnect();
+    onScreen.disconnect();
+    generation++;
+    requests.length = 0;
+    titles = new WeakMap();
+    sending = false;
+    lastError = '';
+    targetPage = false;
     exposure.disconnect();
     cancelIdleCallback(scheduleId);
     clearTimeout(checkId);
@@ -475,9 +583,30 @@
     for (const record of records) restore(record);
   }
 
-  function start() {
+  async function start() {
     stop();
     if (!state?.prefs.enabled || state.prefs.paused.includes(host) || !document.body) return;
+    pageLang = demo ? (location.search === '?en' ? 'en' : 'pt') :
+      HNContext.norm(document.documentElement.lang || document.querySelector('meta[http-equiv="content-language" i], meta[property="og:locale"]')?.content);
+    const rev = generation;
+    if (state.prefs.remote && (!pageLang || pageLang === 'und')) {
+      const sample = document.querySelector('article p, main p, p');
+      if (sample && valid(sample) && sample.checkVisibility({checkOpacity:true,checkVisibilityCSS:true})) {
+        const text = sample.textContent.slice(0,900);
+        pageLang = HNContext.script(text);
+        if (!pageLang && text.length >= 40) {
+          try {
+            const guess = await chrome.i18n.detectLanguage(text);
+            if (rev !== generation) return;
+            const first = guess.languages[0];
+            const code = HNContext.norm(first?.language);
+            if (first?.percentage >= 75 && HN.isLang(code)) pageLang = code;
+          } catch { /* Local word cues still work without a declared language. */ }
+        }
+      }
+    }
+    if (rev !== generation) return;
+    targetPage = pageLang === state.prefs.target || state.prefs.source === state.prefs.target;
     running = true;
     let random = seed;
     planner = new HN.Planner(state.prefs.density, () => {
@@ -489,7 +618,7 @@
       attributeFilter: ['lang', 'translate', 'hidden', 'inert', 'aria-hidden', 'contenteditable',
         'role', 'aria-live', 'onclick', 'tabindex', 'data-hangul-skip']
     });
-    scan.push(walk(document.body));
+    if (!targetPage) scan.push(walk(document.body));
     schedule();
   }
 
@@ -506,6 +635,7 @@
     cancelHover();
     for (const tag of inView.keys()) inView.set(tag, null);
     checkVisibility();
+    if (!document.hidden && requests.length) pump();
     if (!document.hidden && (scan.length || ready.size)) schedule();
   }
 
@@ -520,6 +650,21 @@
     }).catch(() => stop());
   }
 
+  function rebuildIndex() {
+    const index = HN.dictionary(state.custom,state.prefs.target);
+    state.index = index;
+    state.studied = new Map();
+    for (const id of state.scores.keys()) remember(id);
+  }
+  function remember(id) {
+    const entry = HN.aiEntry(id);
+    if (!entry || entry.target !== state.prefs.target) return;
+    const key = entry.lang + ':' + entry.word;
+    if (!state.studied.has(key)) state.studied.set(key,new Set());
+    if (state.scores.get(id)) state.studied.get(key).add(id);
+    else state.studied.get(key).delete(id);
+  }
+
   function update(changes, area) {
     if (area !== 'local' || !state) return;
     let rebuild = false;
@@ -527,12 +672,16 @@
     if (changes.settings) {
       const before = state.prefs, after = HN.settings(changes.settings.newValue);
       rebuild = before.enabled !== after.enabled || before.density !== after.density ||
-        before.source !== after.source || before.encounters !== after.encounters ||
+        before.source !== after.source || before.target !== after.target ||
+        before.remote !== after.remote || before.remoteRevision !== after.remoteRevision ||
+        before.encounters !== after.encounters ||
         before.paused.includes(host) !== after.paused.includes(host);
       state.prefs = after;
+      if (before.target !== after.target) rebuildIndex();
     }
     if (changes.custom) {
-      state.index = HN.dictionary(changes.custom.newValue || []);
+      state.custom = changes.custom.newValue || [];
+      rebuildIndex();
       rebuild = true;
     }
     for (const [key, value] of Object.entries(changes)) {
@@ -540,6 +689,7 @@
       const id = key.slice(6), score = HN.score(value.newValue);
       if (score) state.scores.set(id, score);
       else state.scores.delete(id);
+      remember(id);
       if (value.oldValue === 100 && score < 100) rebuild = true;
       updated.add(id);
     }
@@ -570,7 +720,7 @@
 
   function selectedWord() {
     const selection = window.getSelection();
-    if (!running || !selection || selection.isCollapsed || selection.rangeCount !== 1) return;
+    if (!running || targetPage || !selection || selection.isCollapsed || selection.rangeCount !== 1) return;
     const range = selection.getRangeAt(0);
     const start = boundary(range.startContainer, range.startOffset);
     const end = boundary(range.endContainer, range.endOffset);
@@ -591,7 +741,27 @@
     if (end.offset <= start.offset || end.offset - start.offset > 66 ||
         text.slice(start.offset, end.offset) !== range.toString()) return;
     const hint = start.parent.closest('[lang]')?.lang?.toLowerCase().split(/[-_]/)[0];
+    if (hint === state.prefs.target) return;
+    if (start.group) {
+      for (const record of start.group) for (const node of record.siblings) {
+        const shown = words.get(node);
+        if (shown?.original && shown.start <= start.offset && end.offset <= shown.start + shown.raw.length) {
+          return { word:shown.raw, ko:shown.ko, id:shown.id, lang:shown.lang,
+            known:state.scores.get(shown.id) === 100 };
+        }
+      }
+    }
     const from = Math.max(0, start.offset - 256);
+    if (state.prefs.remote || state.prefs.target !== 'ko' || !['auto','pt','en'].includes(state.prefs.source)) {
+      const block = HNContext.block(text.slice(from,end.offset+256),hint,state,pageLang);
+      if (!block.lang) return;
+      const hit = block.hits.find(h=>h.start <= start.offset-from && end.offset-from <= h.start+h.raw.length);
+      if (hit && !hit.remote) return {word:hit.raw,lang:hit.lang,id:hit.id,ko:hit.ko,known:state.scores.get(hit.id)===100};
+      // An unknown sense must not mark a different dictionary entry as learned.
+      const word = hit?.raw || range.toString().trim();
+      const lang = hit?.lang || block.lang;
+      return /^[\p{L}\p{M}]+(?:[ ’'-][\p{L}\p{M}]+){0,5}$/u.test(word) ? {word,lang} : null;
+    }
     const item = HN.selection(text.slice(from, end.offset + 256), start.offset - from, end.offset - from,
       hint, state.prefs.source, state.index);
     return item && { ...item, known: state.scores.get(item.id) === 100 };
@@ -613,7 +783,7 @@
     for (const info of words.values()) {
       (state?.scores.get(info.id) === 100 ? known : found).add(info.id);
     }
-    reply({ host, running, fresh: found.size, known: known.size });
+    reply({ host, running, targetPage, lastError, fresh: found.size, known: known.size });
   });
   document.addEventListener('visibilitychange', refreshActivity);
   window.addEventListener('blur', visibility);

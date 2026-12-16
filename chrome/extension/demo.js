@@ -14,7 +14,7 @@
   el('toggle').onclick = () => {
     original = !original;
     article.setAttribute('translate', original ? 'no' : 'yes');
-    el('toggle').textContent = original ? 'Mostrar coreano' : 'Ver texto original';
+    el('toggle').textContent = original ? 'Mostrar tradução' : 'Ver texto original';
   };
   async function refresh() {
     const data = await chrome.storage.local.get(null);
@@ -26,7 +26,7 @@
     el('warning').hidden = !paused && !mismatch;
     el('warning').textContent = !prefs.enabled ? 'Ative a extensão nos ajustes para praticar.' :
       mismatch ? 'Escolha o idioma da leitura nos ajustes ou use a detecção automática.' : 'Aumente o percentual para ver palavras novas.';
-    const total = Object.entries(data).filter(([k,v]) => k.startsWith('score:') && v === 100).length;
+    const total = Object.entries(data).filter(([k,v]) => k.startsWith('score:') && v === 100 && HN.scoreTarget(k.slice(6)) === prefs.target).length;
     el('progress').textContent = 'Esta leitura também conta. ' + (total === 1 ? '1 palavra aprendida.' : total + ' palavras aprendidas.');
   }
   chrome.storage.onChanged.addListener(refresh);

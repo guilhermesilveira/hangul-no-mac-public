@@ -2,17 +2,23 @@
 'use strict';
 const HN = (() => {
   const defaults = Object.freeze({
-    enabled: true, density: 5, source: 'auto', encounters: 20, paused: []
+    enabled: true, density: 5, target: 'ko', remote: false, source: 'auto', encounters: 20, paused: []
   });
+  const languages = Object.freeze({
+    ko: 'Coreano', pt: 'Português', en: 'Inglês', ja: 'Japonês', es: 'Espanhol', fr: 'Francês',
+    de: 'Alemão', it: 'Italiano', zh: 'Chinês simplificado', nl: 'Holandês', ru: 'Russo',
+    tr: 'Turco', pl: 'Polonês', ar: 'Árabe', hi: 'Hindi', vi: 'Vietnamita'
+  });
+  const isLang = code => typeof code === 'string' && Object.hasOwn(languages, code);
   const hoverMs = 450;
   const exposureMs = 2000;
   const normalize = s => s.normalize('NFC').toLowerCase();
-  const latin = /^\p{Script=Latin}[\p{Script=Latin}\p{M}]{0,39}$/u;
   const korean = /^[가-힣]+(?: [가-힣]+){0,5}$/u;
-  const maxTerms = 6;
   const termKey = text => normalize(text.trim()).replace(/\s+/gu, ' ').replace(/\be-mails?\b/g, s => s.replace('-', ''));
+  const scoreTarget = id => id.startsWith('!:') ? id.split(':')[1] :
+    id.startsWith('@') && id.split(':').length === 3 ? id.slice(1,3) : 'ko';
   const scoreKey = id => 'score:' + id;
-  const customKey = (lang, term) => '@' + lang + ':' + term;
+  const customKey = (lang, term, target) => '@' + (target === 'ko' ? '' : target + ':') + lang + ':' + term;
   const score = n => Number.isInteger(n) && n >= 0 && n <= 100 && n % 5 === 0 ? n : 0;
 
   function settings(value = {}) {
@@ -20,7 +26,10 @@ const HN = (() => {
     return {
       enabled: typeof s.enabled === 'boolean' ? s.enabled : true,
       density: Number.isInteger(s.density) ? Math.min(100, Math.max(0, s.density)) : defaults.density,
-      source: ['pt', 'en'].includes(s.source) ? s.source : 'auto',
+      source: isLang(s.source) ? s.source : 'auto',
+      target: isLang(s.target) ? s.target : 'ko',
+      remote: s.remote === true,
+      remoteRevision: Number.isSafeInteger(s.remoteRevision) ? s.remoteRevision : 0,
       encounters: [0, 4, 20].includes(s.encounters) ? s.encounters : defaults.encounters,
       paused: Array.isArray(s.paused) ? [...new Set(s.paused.filter(validHost))] : []
     };
@@ -38,24 +47,45 @@ const HN = (() => {
     return n + 5 >= 5 * encounters ? 100 : Math.min(100, n + 5);
   }
 
-  function personal(lang, text, translation) {
-    if (!['pt', 'en'].includes(lang) || typeof text !== 'string' || typeof translation !== 'string') return null;
+  // Keep the original score keys and serialized "ko" value for older backups.
+  const phrase = /^[\p{L}\p{M}]+(?:[ ’'-][\p{L}\p{M}]+){0,5}$/u;
+  function validTranslation(target, text) {
+    if (typeof text !== 'string' || !isLang(target) || text.length > 64) return false;
+    if (target === 'ko') return korean.test(text) && text.length <= 32;
+    const script = { ja: /[\p{sc=Han}\p{sc=Katakana}\p{sc=Hiragana}]/u, zh: /\p{sc=Han}/u,
+      ru: /\p{sc=Cyrillic}/u, ar: /\p{sc=Arabic}/u, hi: /\p{sc=Devanagari}/u };
+    return phrase.test(text) && (script[target] || /\p{sc=Latin}/u).test(text);
+  }
+
+  function personal(lang, text, translation, target = 'ko') {
+    if (!isLang(lang) || target === lang || typeof text !== 'string' || typeof translation !== 'string') return null;
     const word = termKey(text);
-    const terms = word.split(' ');
     const ko = translation.trim().normalize('NFC').replace(/ +/g, ' ');
-    if (word.length < 2 || word.length > 64 || terms.length > maxTerms || !terms.every(t => latin.test(t)) ||
-        !korean.test(ko) || ko.length > 32) return null;
-    return { id: customKey(lang, word), lang, word, ko };
+    if ((!/[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}가-힣]/u.test(word) && word.length < 2) ||
+        word.length > 64 || !phrase.test(word) || !validTranslation(target, ko)) return null;
+    return { id: customKey(lang, word, target), lang, word, ko, ...(target === 'ko' ? {} : { target }) };
+  }
+
+  function aiId(target, lang, word, ko) {
+    return ['!',target,lang,termKey(word),ko].join(':');
+  }
+  function aiEntry(id) {
+    if (typeof id !== 'string' || !id.startsWith('!:') || id.length > 145) return null;
+    const [,target,lang,word,ko] = id.split(':');
+    if (!isLang(target) || (!isLang(lang) && lang !== 'auto') || target === lang || !word ||
+        word.length > 64 || !phrase.test(word) || !validTranslation(target, ko) ||
+        termKey(ko) === word || id !== aiId(target,lang,word,ko)) return null;
+    return { id, target, lang, word, ko, pt: [], en: [], [lang]: [word], ai: true };
   }
 
   const forms = list => list.split(' ').filter(Boolean).flatMap(word =>
     word.endsWith('+') ? [word.slice(0, -1), word.slice(0, -1) + 's'] : [word]);
 
-  function dictionary(custom = []) {
+  function dictionary(custom = [], target = 'ko') {
     const entries = new Map();
     const pt = new Map();
     const en = new Map();
-    const prefixes = new Set();
+    const prefixes = new Set(), overrides = new Map();
     const add = entry => {
       if (entries.has(entry.id)) throw new Error('Chave repetida no vocabulário: ' + entry.id);
       entries.set(entry.id, entry);
@@ -93,12 +123,14 @@ const HN = (() => {
     entries.get('data de transmissão').example = 'data de envio dos dados';
     entries.get('data de envio da mensagem').example = 'data de envio do e-mail';
     for (const c of custom) {
-      const item = personal(c.lang, c.word, c.ko);
-      if (item && !entries.has(item.id)) {
-        add({ id: item.id, pt: [], en: [], [item.lang]: [item.word], ko: item.ko, personal: true });
+      const item = personal(c.lang, c.word, c.ko, c.target);
+      if (item && (item.target || 'ko') === target && !entries.has(item.id)) {
+        const customEntry = { ...item, pt: [], en: [], [item.lang]: [item.word], personal: true };
+        overrides.set(item.lang + ':' + item.word, customEntry);
+        add(customEntry);
       }
     }
-    return { entries, pt, en, prefixes };
+    return { entries, pt, en, prefixes, overrides };
   }
 
   const evidence = {
@@ -392,7 +424,17 @@ const HN = (() => {
       if (key.startsWith('score:') && score(value)) scores.set(key.slice(6), value);
     }
     const custom = Array.isArray(data.custom) ? data.custom : [];
-    return { prefs: settings(data.settings), scores, custom, index: dictionary(custom) };
+    const prefs = settings(data.settings), index = dictionary(custom, prefs.target);
+    const studied = new Map();
+    for (const id of scores.keys()) {
+      const item = aiEntry(id);
+      if (!item || item.target !== prefs.target) continue;
+      index.entries.set(id, item);
+      const key = item.lang + ':' + item.word;
+      if (!studied.has(key)) studied.set(key, new Set());
+      studied.get(key).add(id);
+    }
+    return { prefs, scores, custom, index, studied };
   }
 
   async function send(message) {
@@ -401,6 +443,6 @@ const HN = (() => {
     return reply;
   }
 
-  return Object.freeze({ defaults, settings, validHost, score, scoreKey, advance, normalize, termKey, personal,
+  return Object.freeze({ defaults, settings, languages, isLang, tokenize, language, aiId, aiEntry, validTranslation, validHost, score, scoreKey, scoreTarget, advance, normalize, termKey, personal,
     dictionary, read, analyze, selection, Planner, send, exposureMs, hoverMs });
 })();

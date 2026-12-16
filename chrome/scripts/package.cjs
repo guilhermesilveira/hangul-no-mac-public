@@ -12,7 +12,7 @@ const { version } = require('../package.json');
 assert.equal(manifest.version,version,'Check the extension and package versions');
 assert.match(version,/^\d+\.\d+\.\d+$/);
 const files = [
-  'manifest.json', 'words.js', 'engine.js', 'worker.js', 'reader.js', 'reader.css', 'ui.css',
+  'manifest.json', 'words.js', 'engine.js', 'context.js', 'connection.js', 'worker.js', 'reader.js', 'reader.css', 'ui.css',
   ...['popup','library','demo'].flatMap(name => ['html','js','css'].map(suffix => name + '.' + suffix)),
   ...[16,32,48,128].map(size => 'icons/' + size + '.png')
 ].sort();

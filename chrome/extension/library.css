@@ -80,3 +80,18 @@ dialog::backdrop { background: #041d3590; }
   .filters { display: grid; grid-template-columns: 1fr 1fr; width: 100%; }
   #add .fields { grid-template-columns: 1fr; }
 }
+
+.connection-fields { display: grid; grid-template-columns: 1.25fr 1fr; gap: 14px; }
+.connection-fields label { display: grid; gap: 5px; font-weight: 600; min-width: 0; }
+.connection-fields input { width: 100%; font-size: 15px; font-weight: 400; }
+.connection-actions { flex-wrap: wrap; padding-bottom: 20px; }
+.connection-actions .danger { margin-left: auto; }
+#connection .disclosure, #connection-status { font-size: 14px; margin: 15px 0 20px; color: var(--sub); }
+#connection-status { margin: 0; padding-bottom: 18px; color: var(--sea); }
+#connection-status[data-error="true"] { color: #a1281f; }
+#mode[data-on="true"] { color: var(--sea); }
+#items .korean { overflow-wrap: anywhere; }
+@media (max-width: 570px) {
+  .connection-fields { grid-template-columns: 1fr; }
+  .connection-actions .danger { margin-left: 0; }
+}

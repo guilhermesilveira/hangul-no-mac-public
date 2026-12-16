@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Hangul na Web",
-  "version": "0.2.0",
-  "description": "Aprenda coreano enquanto lê. As palavras que você já conhece aparecem em hangul com uma pequena dose de vocabulário novo.",
+  "version": "0.3.0",
+  "description": "Aprenda idiomas enquanto lê. Use o dicionário de coreano ou conecte seu servidor para traduzir palavras pelo contexto.",
   "minimum_chrome_version": "114",
   "incognito": "not_allowed",
   "permissions": ["storage"],
@@ -17,10 +17,10 @@
   "content_scripts": [{
     "matches": ["http://*/*", "https://*/*"],
     "run_at": "document_idle",
-    "js": ["words.js", "engine.js", "reader.js"],
+    "js": ["words.js", "engine.js", "context.js", "reader.js"],
     "css": ["reader.css"]
   }],
   "content_security_policy": {
-    "extension_pages": "script-src 'self'; object-src 'none'; connect-src 'none'; base-uri 'none'"
+    "extension_pages": "script-src 'self'; object-src 'none'; connect-src https:; base-uri 'none'"
   }
 }
