@@ -1,20 +1,23 @@
 import AppKit
 import HangulCore
 
-/// One primary and up to three nonoverlapping suggestions. Credits are
-/// committed only for panels that actually fit and completed a visible visit.
+/// A temporary interaction can take precedence over the current window,
+/// but only a replacement, focus change or invalidation retires that window.
 final class Labels {
-    enum Reason { case hover, click, menu, automatic }
     private let preferences: Preferences
     private var visits: Visits
+    private var state = Presentation<AXUIElement>()
     private let front = LabelPanel(extra: false)
     private var panels: [LabelPanel] = []
     private var expire: DispatchWorkItem?
     private var hint: DispatchWorkItem?
-    private var reason: Reason = .hover
     private var showingHint = false
     private var primaryFrame: CGRect?
-    private(set) var primary: Target?
+    private var practiceFrame: CGRect?
+    var primary: Target? { state.primary }
+    var hasAutomatic: Bool { state.hasAutomatic }
+    var anchors: [Suggestion] { state.automatic }
+    var showingPractice: Bool { practiceFrame != nil }
     private(set) var extras: [Suggestion] = []
     private(set) var previousIDs: Set<Int> = []
     private(set) var previousAutomatic: Set<Int> = []
@@ -35,20 +38,32 @@ final class Labels {
         previousAutomatic.removeAll()
     }
 
-    func show(_ target: Target?, suggestions: [Suggestion] = [], reason: Reason) {
-        expire?.cancel()
-        let same = primary == target && self.reason == reason
+    func openMenu() {
+        cancelInteraction()
+        state.openMenu()
+        draw()
+    }
+
+    func replaceWindow(_ suggestions: [Suggestion], practice: Match?, frame: CGRect?) {
+        state.replaceWindow(suggestions, practice: practice, in: frame)
+        draw()
+    }
+
+    func clearWindow() {
+        guard state.hasAutomatic else { return }
+        state.clearWindow()
+        draw()
+    }
+
+    func show(_ target: Target?, suggestions: [Suggestion] = [], reason: CueReason) {
+        let same = primary == target && state.reason == reason
         if !same {
             hint?.cancel()
             showingHint = false
         }
-        self.reason = reason
-        primary = target
-        extras = Array(suggestions.filter { $0.target.id != target?.id }.prefix(preferences.suggestionCount))
+        state.show(target, suggestions: suggestions, reason: reason)
         draw()
-        guard primary != nil || !extras.isEmpty else { return }
-        if !extras.isEmpty { previousIDs = Set(extras.map { $0.target.id }) }
-        if reason == .automatic, !extras.isEmpty { previousAutomatic = previousIDs }
+        scheduleExpiry()
         if !same, reason != .click, let primary, visits.book.stage(primary.id) == .korean {
             let item = DispatchWorkItem { [weak self] in
                 guard let self, self.primary == primary, let point = Pointer.location(),
@@ -61,22 +76,30 @@ final class Labels {
             hint = item
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.1, execute: item)
         }
-        let end = DispatchWorkItem { [weak self] in self?.clear() }
+    }
+
+    private func scheduleExpiry() {
+        expire?.cancel()
+        expire = nil
+        guard let delay = state.expiry else { return }
+        let end = DispatchWorkItem { [weak self] in self?.endInteraction() }
         expire = end
-        DispatchQueue.main.asyncAfter(deadline: .now() + (reason == .automatic ? 4 : 2.8), execute: end)
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: end)
     }
 
     private func draw() {
         primaryFrame = nil
+        practiceFrame = nil
         var visible: Set<Int> = []
-        let targets = [primary].compactMap { $0 } + extras.map(\.target)
+        let candidates = Array(state.suggestions.prefix(preferences.suggestionCount))
+        let targets = [primary].compactMap { $0 } + candidates.map(\.target)
         let top = NSScreen.screens.first?.frame.maxY ?? 0
         func otherControls(_ id: Int) -> [CGRect] {
             targets.compactMap { $0.id == id ? nil : Geometry.flip($0.frame, primaryTop: top) }
         }
         if let primary {
             primaryFrame = front.present(primary, stage: visits.book.stage(primary.id),
-                                         reveal: showingHint, detached: reason == .click,
+                                         reveal: showingHint, detached: state.reason == .click,
                                          inline: preferences.inline, avoiding: otherControls(primary.id))
             if primaryFrame != nil {
                 visible.insert(primary.id)
@@ -85,10 +108,10 @@ final class Labels {
         } else { front.hide() }
         var occupied = [primaryFrame].compactMap { $0 }
         var shown: [Suggestion] = []
-        while panels.count < extras.count { panels.append(LabelPanel(extra: true)) }
+        while panels.count < candidates.count { panels.append(LabelPanel(extra: true)) }
         for (i, panel) in panels.enumerated() {
-            guard i < extras.count else { panel.hide(); continue }
-            let suggestion = extras[i], target = suggestion.target
+            guard i < candidates.count else { panel.hide(); continue }
+            let suggestion = candidates[i], target = suggestion.target
             guard let frame = panel.present(target, stage: visits.book.stage(target.id),
                                             reveal: false, detached: false, inline: preferences.inline,
                                             avoiding: occupied + otherControls(target.id)) else { continue }
@@ -98,26 +121,53 @@ final class Labels {
             shown.append(suggestion)
         }
         extras = shown
+        if !shown.isEmpty {
+            previousIDs = Set(shown.map { $0.target.id })
+            if state.isShowingWindow { previousAutomatic = previousIDs }
+        } else if state.isShowingWindow, let practice = state.practice, primary?.id != practice.word.id,
+                  state.automatic.isEmpty || primary == nil {
+            if panels.isEmpty { panels.append(LabelPanel(extra: true)) }
+            practiceFrame = panels[0].presentPractice(practice, window: state.window,
+                                                      avoiding: occupied + otherControls(practice.word.id))
+            if practiceFrame != nil {
+                visible.insert(practice.word.id)
+                preferences.remember(practice, primary: primaryFrame == nil)
+                previousAutomatic = [practice.word.id]
+            }
+        }
         if visits.display(visible, now: now) { preferences.save(visits.book) }
     }
 
     func leave(_ point: CGPoint) {
-        guard reason == .hover, let primary, !primary.frame.contains(point) else { return }
-        self.primary = nil
+        if state.reason == .hover, let primary, !primary.frame.contains(point) {
+            hint?.cancel()
+            showingHint = false
+            state.leave()
+            draw()
+        } else if let practiceFrame, practiceFrame.insetBy(dx: -5, dy: -5).contains(NSEvent.mouseLocation) {
+            // Move the card out of the pointer's way without starting a new visit.
+            draw()
+        }
+    }
+
+    private func cancelInteraction() {
+        expire?.cancel()
         hint?.cancel()
+        showingHint = false
+    }
+
+    func endInteraction(keepClick: Bool = false) {
+        guard state.reason != nil, !(keepClick && state.reason == .click) else { return }
+        cancelInteraction()
+        state.endInteraction()
         draw()
     }
 
     func clear(keepClick: Bool = false) {
-        hint?.cancel()
-        extras.removeAll()
-        if !keepClick || reason != .click {
-            expire?.cancel()
-            primary = nil
-            showingHint = false
-            front.hide()
-        }
+        cancelInteraction()
+        state.clear(keepClick: keepClick)
         draw()
+        scheduleExpiry()
     }
 
     func update(_ id: Int, stage: Stage) {

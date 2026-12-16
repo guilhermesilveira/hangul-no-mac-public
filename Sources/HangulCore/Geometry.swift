@@ -2,6 +2,27 @@ import Foundation
 import CoreGraphics
 
 public enum Geometry {
+    /// A detached practice card is deliberately inset from every control.
+    /// Try the far corner first and stay within the front window if it fits.
+    public static func practice(size: CGSize, window: CGRect?, screen: CGRect,
+                                pointer: CGPoint?, avoiding other: [CGRect]) -> CGRect? {
+        let area = (window ?? screen).intersection(screen)
+        let inset = area.insetBy(dx: 18, dy: 18)
+        let safe = inset.width >= size.width && inset.height >= size.height ? inset : screen.insetBy(dx: 12, dy: 12)
+        guard !area.isNull, safe.width >= size.width, safe.height >= size.height else { return nil }
+        let top = max(safe.minY, safe.maxY - size.height - min(84, safe.height * 0.18))
+        for y in [top, safe.minY] {
+            for x in [safe.maxX - size.width, safe.minX] {
+                let frame = CGRect(origin: CGPoint(x: x, y: y), size: size).integral
+                guard screen.contains(frame),
+                      !other.contains(where: { $0.insetBy(dx: -5, dy: -5).intersects(frame) }),
+                      !(pointer.map { frame.insetBy(dx: -10, dy: -10).contains($0) } ?? false) else { continue }
+                return frame
+            }
+        }
+        return nil
+    }
+
     // The primary display is screens[0], not necessarily NSScreen.main.
     public static func flip(_ frame: CGRect, primaryTop: CGFloat) -> CGRect {
         CGRect(x: frame.minX, y: primaryTop - frame.maxY, width: frame.width, height: frame.height)

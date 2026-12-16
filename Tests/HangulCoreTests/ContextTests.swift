@@ -5,14 +5,13 @@ import Testing
 /// Synthetic AX adapter. No real Mac window, TCC permission or app is involved.
 private final class Scene: ContextReading {
     enum Item: String {
-        case bar, menu, open, copy, rename, secret, blank, toolbar, back, icon, unknown, home, field, window, headings
+        case bar, menu, open, copy, rename, secret, blank, toolbar, back, icon, unknown, home, field, window
     }
 
     var shown = true
     var commands = Commands()
     var windowContents: [Item] = [.toolbar, .field, .blank]
     var windowAvailable = true
-    var menuBarAvailable = false
     var toolbarContents: [Item] = [.back, .unknown, .home]
     var hidden = false
     var alien = false
@@ -22,7 +21,6 @@ private final class Scene: ContextReading {
 
     func owns(_ node: Item) -> Bool { !alien }
     func focusedWindow() -> Item? { windowAvailable ? .window : nil }
-    func menuBar() -> Item? { menuBarAvailable ? .headings : nil }
     func same(_ a: Item, _ b: Item) -> Bool { a == b }
     func shownMenu(_ node: Item) -> Item? { shown && node == .bar ? .menu : nil }
 
@@ -49,7 +47,7 @@ private final class Scene: ContextReading {
         case .bar: return .menuBarItem
         case .menu: return .menu
         case .open, .copy, .rename, .secret: return .menuItem
-        case .blank, .field, .headings: return .other
+        case .blank, .field: return .other
         case .toolbar: return .toolbar
         case .window: return .window
         case .back, .unknown, .home: return .button
@@ -89,7 +87,6 @@ private final class Scene: ContextReading {
 
     private func children(_ element: Item) -> [Item] {
         switch element {
-        case .headings: return [.bar, .blank]
         case .bar: return [.menu]
         case .menu: return [.open, .copy, .rename, .secret]
         case .toolbar: return toolbarContents
@@ -279,19 +276,18 @@ private final class Scene: ContextReading {
     #expect(cues.count == 3 && Set(cues.map { $0.target.id }).count == 3)
 }
 
-@Test func aTerminalWithNoEligibleWindowUsesVisibleMenuHeadings() {
+@Test func automaticSuggestionsNeverFallBackToMenuHeadings() {
     let scene = Scene()
     scene.windowAvailable = false
-    scene.menuBarAvailable = true
-    let sample = scene.run(.sample)
-    #expect(sample.extra?.target.match.word.korean == "파일")
-    #expect(scene.slices == [.headings])
-    #expect(scene.run(.sample, prior: sample.extra).extras.isEmpty)
-    scene.hidden = true
     #expect(scene.run(.sample).extras.isEmpty)
-    scene.hidden = false
+    #expect(scene.slices.isEmpty && scene.queried.isEmpty)
+    scene.windowAvailable = true
+    scene.windowContents = [.bar, .menu, .copy, .field]
+    #expect(scene.run(.sample).extras.isEmpty)
+    #expect(scene.slices == [.window] && scene.queried.isEmpty)
     scene.alien = true
     #expect(scene.run(.sample).extras.isEmpty)
+    #expect(scene.slices == [.window] && scene.queried.isEmpty)
 }
 
 @Test func anAsynchronousResultMustStillMatchTheVisibleControl() throws {
@@ -361,4 +357,23 @@ private final class Scene: ContextReading {
     #expect(!idle && !tooEarly && clock.due == 530)
     let next = clock.take(at: 530, busy: false, idleFor: 1)
     #expect(next && clock.due == 560)
+}
+
+@Test func checkingAnOpenMenuDoesNotReadTitlesOrTraverseChildren() {
+    let scene = Scene()
+    let point = CGPoint(x: 15, y: 35)
+    #expect(scene.run(.menuCheck(point)).menuVisible == true)
+    scene.hidden = true
+    #expect(scene.run(.menuCheck(point)).menuVisible == false)
+    #expect(scene.queried.isEmpty && scene.slices.isEmpty)
+}
+
+@Test func motionAloneCannotStarveALayoutForever() {
+    var clock = Discovery()
+    clock.configure(pid: 1, onSwitch: true, seconds: 30, now: 0)
+    clock.activity(at: 0.14)
+    let early = clock.take(at: 0.16, busy: false, idleFor: 0)
+    clock.activity(at: 3.8)
+    let deferred = clock.take(at: 3.81, busy: false, idleFor: 0)
+    #expect(!early && deferred)
 }

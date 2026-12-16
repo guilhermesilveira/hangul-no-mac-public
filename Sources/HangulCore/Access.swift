@@ -7,6 +7,8 @@ public enum Role: String, Sendable {
     case popup = "AXPopUpButton", menuButton = "AXMenuButton", tab = "AXTab", toggle = "AXSwitch"
     case toolbar = "AXToolbar", group = "AXGroup", radioGroup = "AXRadioGroup", tabGroup = "AXTabGroup"
     case window = "AXWindow", sheet = "AXSheet", splitGroup = "AXSplitGroup"
+    case scrollArea = "AXScrollArea", layoutArea = "AXLayoutArea", layoutItem = "AXLayoutItem"
+    case webArea = "AXWebArea", disclosure = "AXDisclosureTriangle", toggleButton = "AXToggleButton"
     case image = "AXImage", staticText = "AXStaticText"
     case other
 
@@ -21,7 +23,8 @@ public enum Role: String, Sendable {
 
     public var isControl: Bool {
         switch self {
-        case .menuItem, .menuBarItem, .button, .checkbox, .radio, .popup, .menuButton, .tab, .toggle:
+        case .menuItem, .menuBarItem, .button, .checkbox, .radio, .popup, .menuButton, .tab, .toggle,
+             .toggleButton, .disclosure:
             return true
         default: return false
         }
@@ -32,18 +35,40 @@ public struct Attributes {
     public let title: String?
     public let description: String?
     public let identifier: String?
+    public let help: String?
+    public let subrole: String?
     public let hasShortcut: Bool
     public let frame: CGRect
     public let enabled: Bool
 
     public init(title: String?, description: String?, frame: CGRect, enabled: Bool,
-                identifier: String? = nil, hasShortcut: Bool = false) {
+                identifier: String? = nil, hasShortcut: Bool = false, help: String? = nil, subrole: String? = nil) {
         self.title = title
         self.description = description
         self.identifier = identifier
+        self.help = help
+        self.subrole = subrole
         self.hasShortcut = hasShortcut
         self.frame = frame
         self.enabled = enabled
+    }
+
+    // Prefer names supplied by the app. Only use help text as an exact
+    // dictionary key for an otherwise unnamed control. Never read AXValue.
+    var label: String {
+        if let title, !title.isEmpty { return title }
+        if let description, !description.isEmpty { return description }
+        return help ?? ""
+    }
+
+    var windowButton: String? {
+        switch subrole {
+        case "AXCloseButton": return "Fechar janela"
+        case "AXMinimizeButton": return "Minimizar"
+        case "AXFullScreenButton": return "Tela cheia"
+        case "AXZoomButton": return "Zoom"
+        default: return nil
+        }
     }
 }
 
@@ -54,23 +79,27 @@ public struct Target: Equatable, Sendable {
     public let frame: CGRect
     public let role: Role
     public let hasExactTitle: Bool
+    public let isWindowButton: Bool
     public var id: Int { match.word.id }
 
-    public init?(role: Role, attributes: Attributes, commands: Commands = Commands()) {
+    public init?(role: Role, attributes: Attributes, commands: Commands = Commands(), toolbar: Bool = false) {
         let box = attributes.frame
         guard role.isControl, attributes.enabled, box.origin.x.isFinite, box.origin.y.isFinite,
               (8...1200).contains(box.width), (8...140).contains(box.height) else { return nil }
-        let title = attributes.title ?? ""
-        let fromTitle = !title.isEmpty
+        let fromTitle = attributes.title?.isEmpty == false
+        let windowButton = role == .button ? attributes.windowButton : nil
         // A custom title cannot be rescued by a generic AXDescription.
-        guard let result = commands.lookup(fromTitle ? title : attributes.description ?? "",
+        guard let result = commands.lookup(windowButton ?? attributes.label,
                                            role: role, identifier: attributes.identifier, title: fromTitle,
-                                           shortcut: attributes.hasShortcut, frame: box)
+                                           shortcut: attributes.hasShortcut, frame: box,
+                                           allowModel: windowButton == nil && (fromTitle || attributes.description?.isEmpty == false),
+                                           toolbar: toolbar)
         else { return nil }
         self.match = result
         self.frame = box
         self.role = role
-        self.hasExactTitle = fromTitle
+        self.hasExactTitle = fromTitle && windowButton == nil
+        self.isWindowButton = windowButton != nil
     }
 }
 
@@ -84,6 +113,11 @@ public protocol AccessReading {
     func count(_ container: Element) -> Int
     func slice(_ container: Element, start: Int, limit: Int) -> [Element]
     var exhausted: Bool { get }
+    var remainingCalls: Int { get }
+}
+
+public extension AccessReading {
+    var remainingCalls: Int { exhausted ? 0 : .max }
 }
 
 public struct Probe<Reader: AccessReading> {
@@ -96,19 +130,29 @@ public struct Probe<Reader: AccessReading> {
     let menusOnly: Bool
     let commands: Commands
     let progress: ProgressBook?
+    let layout: WindowLayout
+    let useHitHints: Bool
 
     public init(_ reader: Reader, menusOnly: Bool, commands: Commands = Commands(),
-                progress: ProgressBook? = nil) {
+                progress: ProgressBook? = nil, layout: WindowLayout = .standard, useHitHints: Bool = true) {
         self.reader = reader
         self.menusOnly = menusOnly
         self.commands = commands
         self.progress = progress
+        self.layout = layout
+        self.useHitHints = useHitHints
     }
 
     public func target(_ node: Node, role: Role) -> Target? {
         guard role.isControl, !menusOnly || role.isMenuControl,
               let attributes = reader.attributes(node, role: role) else { return nil }
-        return Target(role: role, attributes: attributes, commands: commands)
+        if let result = Target(role: role, attributes: attributes, commands: commands) { return result }
+        // "Avançar" can mean Next in a dialog. Only a confirmed browser
+        // toolbar can break the tie in favor of Forward.
+        guard role == .button, commands.navigationLabel(attributes.label) != nil,
+              !reader.exhausted, let parent = reader.parent(node), reader.role(parent) == .toolbar
+        else { return nil }
+        return Target(role: role, attributes: attributes, commands: commands, toolbar: true)
     }
 
     /// A button may hit-test as its icon or label. Only its immediate parent

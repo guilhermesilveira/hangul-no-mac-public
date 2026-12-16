@@ -11,6 +11,9 @@ public extension LanguagePack {
         if let resources = reader.folder("Contents/Resources", in: root) {
             reader.apple(resources)
             if let locale = reader.folder("locale", in: resources) { reader.gettext(locale) }
+            // T3 has its own action names. Electron's generic browser
+            // strings can assign a different meaning to the same verb.
+            if reader.t3(root: root, resources: resources) { return reader.pack }
         }
         for name in ["Google Chrome Framework", "Chromium Framework", "Electron Framework"] {
             if let resources = reader.folder("Contents/Frameworks/\(name).framework/Resources", in: root) {
@@ -196,6 +199,34 @@ private final class PackReader {
                 pack.add(String(label), language: .en, korean: target[key], key: key, kind: .generic)
             }
         }
+    }
+
+    private func isLocalFile(_ url: URL) -> Int? {
+        guard let props = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]),
+              props.isRegularFile == true, props.isSymbolicLink != true else { return nil }
+        return props.fileSize
+    }
+
+    func t3(root: URL, resources: URL) -> Bool {
+        let archive = resources.appendingPathComponent("app.asar")
+        guard !stopped, let length = isLocalFile(archive),
+              let contents = folder("Contents", in: root),
+              dictionary(contents.appendingPathComponent("Info.plist"))?["CFBundleIdentifier"] as? String == T3Catalog.bundleID,
+              !stopped, let file = try? FileHandle(forReadingFrom: archive) else { return false }
+        defer { try? file.close() }
+        pack.filesRead += 1
+        guard let translations = T3Catalog.read(length: length, cancelled: cancelled, bytes: { offset, size in
+            guard size <= self.maxBytes - self.pack.bytesRead else { self.pack.truncated = true; return nil }
+            do {
+                try file.seek(toOffset: UInt64(offset))
+                self.pack.bytesRead += size
+                return try file.read(upToCount: size)
+            } catch { return nil }
+        }) else { return false }
+        let before = pack.count
+        add(translations.portuguese, language: .pt, target: translations.korean, kind: .generic)
+        add(translations.english, language: .en, target: translations.korean, kind: .generic)
+        return pack.count > before
     }
 
     func chromium(_ root: URL) {

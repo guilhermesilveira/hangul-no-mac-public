@@ -33,12 +33,32 @@ func installedLanguagePacks() throws {
         let chrome = read("Chrome", at: chromePath)
         #expect(chrome.lookup("Transmitir", role: .menuItem)?.word.korean == "전송")
         #expect(chrome.lookup("Favoritos", role: .button)?.word.korean == "북마크")
+        #expect(chrome.lookup("Recarregar esta página", role: .button)?.word.korean == "페이지 새로고침")
+        #expect(chrome.lookup("View site information", role: .button)?.word.korean == "사이트 정보 보기")
+        #expect(chrome.lookup("Extensões", role: .button)?.word.korean == "확장 프로그램")
+        #expect(chrome.lookup("Recarregar", role: .button)?.word.korean == "새로고침")
+        #expect(chrome.lookup("Back", role: .button)?.word.korean == "뒤로")
     }
     let ghosttyPath = "/Applications/Ghostty.app"
     if FileManager.default.fileExists(atPath: ghosttyPath) {
         let terminal = read("Ghostty", at: ghosttyPath)
         #expect(terminal.lookup("Dividir à direita", role: .menuItem)?.word.korean == "오른쪽으로 창 나누기")
         #expect(terminal.lookup("Split Right", role: .menuItem)?.origin == .application)
+    }
+    for path in ["/Applications/T3 Code (Beta).app", "/Applications/T3 Code.app"]
+    where FileManager.default.fileExists(atPath: path) {
+        let t3 = read("T3 Code", at: path)
+        for (label, expected) in [("New thread", "새 스레드"), ("Nova thread", "새 스레드"),
+                                  ("Open terminal", "터미널 열기"), ("Toggle sidebar", "사이드바 전환"),
+                                  ("Send message", "메시지 보내기"), ("Submit message", "메시지 제출")] {
+            let result = t3.lookup(label, role: .button)
+            #expect(result?.origin == .application && result?.word.korean == expected, "\(label)")
+        }
+        // This build translates both "Submit message" and "Send message"
+        // as "Enviar mensagem". Without a key it may have to skip the label.
+        if t3.lookup("Enviar mensagem", role: .button) == nil {
+            #expect(t3.missing.isEmpty)
+        }
     }
     let system = LanguagePack.appKit()
     #expect(system.count > 0)

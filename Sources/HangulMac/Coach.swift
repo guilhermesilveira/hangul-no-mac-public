@@ -10,12 +10,18 @@ final class Coach {
     private let mouse = MouseMonitor()
     private let translations = Translations()
     private var discovery = Discovery()
+    private var layout = WindowLayout.standard
     private var sampleTimer: Timer?
+    private var validationTimer: Timer?
+    private var idle = false
     private var retryPoint: CGPoint?
     private var pendingCues: [TranslationInput: CGRect] = [:]
     private var cueDeadline: TimeInterval = 0
     private var waitingMenu: AXUIElement?
     private var menuRetry: DispatchWorkItem?
+    private var menuCheck: Timer?
+    private var warmupRetry: DispatchWorkItem?
+    private var retriedWindow = false
     private var asleep = false
     private var menuIsOpen = false
     private var statusMenuIsOpen = false
@@ -33,8 +39,11 @@ final class Coach {
         mouse.onMove = { [weak self] point in
             guard let self else { return }
             self.discovery.activity(at: self.now)
+            if self.idle {
+                self.idle = false
+                self.restoreWindow()
+            }
             self.retryPoint = nil
-            self.pendingCues.removeAll()
             if self.hoveredBox?.contains(point) == false { self.hoveredBox = nil }
             self.labels.leave(point)
         }
@@ -43,7 +52,18 @@ final class Coach {
         mouse.onInvalidate = { [weak self] in
             guard let self else { return }
             self.discovery.activity(at: self.now)
-            self.hide()
+            if self.menuIsOpen {
+                self.hide()
+                self.restoreWindow()
+            } else {
+                self.bridge.invalidate()
+                self.retryPoint = nil
+                self.hoveredBox = nil
+                self.pendingCues.removeAll()
+                self.labels.endInteraction()
+                if self.labels.hasAutomatic { self.checkAnchors(after: 0.35) }
+                else { self.restoreWindow() }
+            }
         }
         preferences.onMove = { [weak self] id, stage in self?.labels.update(id, stage: stage) }
         preferences.onReset = { [weak self] in self?.labels.reset() }
@@ -69,7 +89,10 @@ final class Coach {
                      NSWorkspace.sessionDidBecomeActiveNotification] {
             listen(workspace, name) { $0.asleep = false; $0.refresh() }
         }
-        listen(.default, NSApplication.didChangeScreenParametersNotification) { $0.hide() }
+        listen(.default, NSApplication.didChangeScreenParametersNotification) {
+            $0.hide()
+            $0.restoreWindow()
+        }
         refresh()
     }
 
@@ -86,27 +109,43 @@ final class Coach {
     func statusMenu(_ open: Bool) {
         statusMenuIsOpen = open
         if open { hide(); mouse.enable(false) }
-        else { refresh() }
+        else { refresh(); restoreWindow() }
     }
 
     func refresh() {
+        let needsRestore = labels.hasAutomatic
         hide()
+        idle = false
         let app = NSWorkspace.shared.frontmostApplication
         let excluded = ["com.apple.loginwindow", "com.apple.SecurityAgent", "com.apple.Passwords",
                         "com.apple.keychainaccess", "com.agilebits.onepassword", "com.1password.",
                         "com.bitwarden.", "com.lastpass.", "com.dashlane."]
         let name = app?.bundleIdentifier?.lowercased() ?? ""
+        layout = WindowLayout(bundleID: name)
         let allowed = !asleep && !statusMenuIsOpen && preferences.trusted && !preferences.paused &&
             app?.processIdentifier != ProcessInfo.processInfo.processIdentifier &&
             !excluded.contains(where: { name.hasPrefix($0.lowercased()) })
         let pid = allowed ? app?.processIdentifier : nil
-        if pid != bridge.pid { labels.changedApp() }
-        bridge.watch(pid)
+        let switched = pid != bridge.pid
+        if switched { labels.changedApp() }
+        bridge.watch(pid, layout: layout)
         translations.activate(pid, url: app?.bundleURL, context: AppContext(bundleID: name),
                               mode: preferences.translationMode)
         mouse.enable(pid != nil)
         discovery.configure(pid: preferences.menusOnly ? nil : pid, onSwitch: preferences.onSwitch,
                             seconds: preferences.discovery ? preferences.interval : nil, now: now)
+        if needsRestore && !switched { discovery.restore(at: now) }
+        armDiscovery()
+    }
+
+    func suggestNow() {
+        guard !preferences.menusOnly, preferences.trusted, !preferences.paused else { return }
+        discovery.suggestNow(at: now)
+        armDiscovery()
+    }
+
+    private func restoreWindow() {
+        discovery.restore(at: now)
         armDiscovery()
     }
 
@@ -124,23 +163,73 @@ final class Coach {
     }
 
     private var busy: Bool {
-        menuIsOpen || statusMenuIsOpen || labels.primary != nil || !labels.extras.isEmpty ||
-            preferences.menusOnly || asleep || !translations.ready || bridge.occupied
+        menuIsOpen || statusMenuIsOpen || preferences.menusOnly || asleep || !translations.ready || bridge.occupied
     }
 
     private func sampleWindow() {
         defer { armDiscovery() }
-        guard discovery.take(at: now, busy: busy, idleFor: Pointer.idleTime) else { return }
+        let inactivity = Pointer.idleTime
+        if inactivity >= Discovery.idleLimit { suspendSuggestions() }
+        guard discovery.take(at: now, busy: busy, idleFor: inactivity) else { return }
+        idle = false
+        retriedWindow = false
+        warmupRetry?.cancel()
         pendingCues.removeAll()
         request(.sample)
+    }
+
+    /// Chromium can expose the renderer after its native window. Give it
+    /// one more chance without changing the card or moving the 30 s clock.
+    private func retryAfterWarmup(previous: Set<Int>) {
+        guard layout != .standard, !retriedWindow else { return }
+        let retry = DispatchWorkItem { [weak self] in
+            guard let self, !self.busy, !self.idle, self.labels.anchors.isEmpty else { return }
+            self.retriedWindow = true
+            // Spend the second budget entirely on structural controls.
+            self.request(.sample, excluding: previous, useHitHints: false)
+        }
+        warmupRetry?.cancel()
+        warmupRetry = retry
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.85, execute: retry)
+    }
+
+    private func suspendSuggestions() {
+        idle = true
+        validationTimer?.invalidate()
+        pendingCues.removeAll()
+        labels.clearWindow()
+    }
+
+    /// Only verify already visible anchors. Never traverse a window here.
+    /// This also handles sites and apps that do not post a layout notification.
+    private func checkAnchors(after delay: TimeInterval = 4) {
+        validationTimer?.invalidate()
+        validationTimer = nil
+        guard labels.hasAutomatic else { return }
+        let timer = Timer(timeInterval: delay, repeats: false) { [weak self] _ in
+            guard let self, self.labels.hasAutomatic else { return }
+            if Pointer.idleTime >= Discovery.idleLimit {
+                self.suspendSuggestions()
+                return
+            }
+            if !self.busy, !self.labels.anchors.isEmpty { self.request(.validate) }
+            self.checkAnchors()
+        }
+        timer.tolerance = delay / 10
+        validationTimer = timer
+        RunLoop.main.add(timer, forMode: .common)
     }
 
     private func translationsReady(_ input: TranslationInput?) {
         let sources = translations.dictionaries
         preferences.lastPack = (sources.application.count, sources.system.count,
                                 sources.bundled.count, sources.application.truncated)
+        if input == nil, preferences.onSwitch, !labels.hasAutomatic, !menuIsOpen, !idle {
+            // A slow initial catalog may outlast Discovery's short busy grace.
+            restoreWindow()
+        }
         if let input, let box = pendingCues.removeValue(forKey: input),
-           now < cueDeadline, !busy, discovery.quiet(at: now) {
+           now < cueDeadline, !busy {
             request(.translated(box, input))
             return
         }
@@ -157,6 +246,9 @@ final class Coach {
     }
 
     private func hide(keepClick: Bool = false) {
+        validationTimer?.invalidate()
+        warmupRetry?.cancel()
+        menuCheck?.invalidate()
         menuRetry?.cancel()
         menuRetry = nil
         menuIsOpen = false
@@ -170,7 +262,25 @@ final class Coach {
         labels.clear(keepClick: keepClick)
     }
 
-    private func request(_ trigger: Trigger) {
+    private func trackMenu(at point: CGPoint) {
+        if !menuIsOpen {
+            menuIsOpen = true
+            validationTimer?.invalidate()
+            warmupRetry?.cancel()
+            pendingCues.removeAll()
+            labels.openMenu()
+            mouse.trackMenu()
+        }
+        menuCheck?.invalidate()
+        let timer = Timer(timeInterval: 1.5, repeats: true) { [weak self] timer in
+            guard let self, self.menuIsOpen else { timer.invalidate(); return }
+            if !self.bridge.occupied { self.request(.menuCheck(point)) }
+        }
+        menuCheck = timer
+        RunLoop.main.add(timer, forMode: .common)
+    }
+
+    private func request(_ trigger: Trigger, excluding: Set<Int>? = nil, useHitHints: Bool = true) {
         guard let pid = bridge.pid, !statusMenuIsOpen, !preferences.paused, preferences.trusted,
               let screen = trigger.isSample ? Pointer.desktop : Pointer.screen(at: Pointer.location()) else { return }
         // On a cold start wait for the app's own choice of meaning. Never
@@ -180,11 +290,13 @@ final class Coach {
             if case .opened(let menu) = trigger { waitingMenu = menu }
             return
         }
+        let existing = trigger.isSample ? labels.anchors : labels.extras
         bridge.send(Inspection(pid: pid, trigger: trigger, screen: screen, menusOnly: preferences.menusOnly,
-                               includeExtra: preferences.extra, existing: labels.extras,
-                               previous: trigger.isSample ? labels.previousAutomatic : labels.previousIDs,
-                               quantity: preferences.suggestionCount, progress: preferences.book,
-                               dictionaries: translations.dictionaries))
+                               includeExtra: preferences.extra, existing: existing,
+                               previous: excluding ?? (trigger.isSample ? labels.previousAutomatic : labels.previousIDs),
+                               quantity: preferences.suggestionCount, layout: layout, showPractice: preferences.practice,
+                               progress: preferences.book,
+                               dictionaries: translations.dictionaries, useHitHints: useHitHints))
     }
 
     private func hover(_ point: CGPoint) {
@@ -203,6 +315,8 @@ final class Coach {
 
     private func click(_ point: CGPoint) {
         discovery.activity(at: now)
+        if idle { idle = false; restoreWindow() }
+        if labels.hasAutomatic { checkAnchors(after: 0.45) }
         retryPoint = nil
         pendingCues.removeAll()
         lastClick = (point, now)
@@ -226,6 +340,10 @@ final class Coach {
             hoveredBox = nil
             bridge.invalidate()
             menuIsOpen = true
+            warmupRetry?.cancel()
+            menuCheck?.invalidate()
+            validationTimer?.invalidate()
+            labels.openMenu()
             mouse.trackMenu()
             // AXMenuOpened can arrive just before AppKit lays out its rows.
             request(.opened(element))
@@ -242,11 +360,14 @@ final class Coach {
             request(.selected(element))
         case kAXMenuClosedNotification:
             hide(keepClick: true)
+            restoreWindow()
         case kAXFocusedWindowChangedNotification:
             discovery.activity(at: now)
             hide(keepClick: true)
+            restoreWindow()
         default:
             hide()
+            restoreWindow()
         }
     }
 
@@ -254,37 +375,76 @@ final class Coach {
         guard !statusMenuIsOpen, !preferences.paused, preferences.trusted,
               NSWorkspace.shared.frontmostApplication?.processIdentifier == request.pid else { return }
         let matched = result.primary != nil || !result.extras.isEmpty
+        if case .menuCheck = request.trigger {
+            if result.menuVisible == false, menuIsOpen {
+                hide(keepClick: true)
+                restoreWindow()
+            }
+            return
+        }
+        if case .validate = request.trigger {
+            if result.extras.count != request.existing.count {
+                labels.clearWindow()
+                restoreWindow()
+            }
+            return
+        }
         preferences.lastProbe = (result.calls, result.elapsed * 1_000, matched)
         translations.fill(result.missing)
         switch request.trigger {
         case .sample, .translated:
-            guard !busy, discovery.quiet(at: now) else { return }
-            if !result.extras.isEmpty {
+            guard !busy, !idle else { return }
+            if case .translated = request.trigger {
+                guard !result.extras.isEmpty, now < cueDeadline else { return }
                 pendingCues.removeAll()
-                labels.show(nil, suggestions: result.extras, reason: .automatic)
-            } else if case .sample = request.trigger {
-                pendingCues = result.pendingFrames
+            } else {
+                pendingCues = result.extras.isEmpty ? result.pendingFrames : [:]
                 cueDeadline = now + 5
+                if result.extras.isEmpty {
+                    if retriedWindow { return }
+                    if result.practice == nil, !labels.anchors.isEmpty {
+                        // No alternative and practice is disabled. Keep the
+                        // old label only if its original control is still there.
+                        self.request(.validate)
+                        return
+                    }
+                    retryAfterWarmup(previous: request.previous)
+                }
             }
+            labels.replaceWindow(result.extras, practice: result.practice, frame: result.window)
+            let outcome: String
+            if labels.showingPractice {
+                outcome = result.extras.isEmpty ? "Cartão de prática · nenhum novo controle confirmado"
+                    : "Cartão de prática · sem espaço junto ao controle"
+            } else if !result.extras.isEmpty { outcome = "Controle encontrado na janela" }
+            else { outcome = result.missing.isEmpty ? "Nenhum novo controle confirmado" : "Aguardando tradução local" }
+            preferences.lastWindow = (result.calls, result.elapsed * 1_000, outcome)
+            checkAnchors()
+        case .validate, .menuCheck: break
         case .hover(let point):
             guard let actual = Pointer.location(), abs(actual.x - point.x) <= 5,
                   abs(actual.y - point.y) <= 5 else { return }
             retryPoint = result.primary == nil && !result.missing.isEmpty ? point : nil
             if !matched {
                 if hoveredBox?.contains(actual) == true { return }
-                if !menuIsOpen { labels.clear(keepClick: true) }
+                if !menuIsOpen { labels.endInteraction(keepClick: true) }
                 return
             }
             if result.primary?.role == .menuItem { menuRetry?.cancel() }
+            if let point = result.menuPoint { trackMenu(at: point) }
             hoveredBox = result.primary?.frame
             labels.show(result.primary, suggestions: result.extras, reason: .hover)
         case .opened:
             guard menuIsOpen else { return }
+            if let point = result.menuPoint { trackMenu(at: point) }
             if matched {
                 labels.show(result.primary, suggestions: result.extras, reason: .menu)
             }
         case .click:
-            if matched {
+            if result.primary?.role == .menuBarItem, let point = result.menuPoint {
+                trackMenu(at: point)
+                labels.show(result.primary, suggestions: result.extras, reason: .menu)
+            } else if matched {
                 labels.show(result.primary, suggestions: result.extras, reason: .click)
             }
         case .selected:

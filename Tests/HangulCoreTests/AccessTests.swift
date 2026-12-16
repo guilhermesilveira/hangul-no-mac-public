@@ -192,15 +192,9 @@ private final class LargeWindow: ContextReading {
     var reads = 0
     var metadata = 0
     var untranslated = false
-    var attemptedMenu = false
     var exhausted: Bool { reads >= 30 }
+    var remainingCalls: Int { 30 - reads }
     func focusedWindow() -> Int? { reads += 1; return -1 }
-    func menuBar() -> Int? {
-        guard !exhausted else { return nil }
-        attemptedMenu = true
-        reads += 1
-        return -2
-    }
     func owns(_ node: Int) -> Bool { true }
     func role(_ node: Int) -> Role {
         reads += 1
@@ -221,7 +215,7 @@ private final class LargeWindow: ContextReading {
         return Attributes(title: "Join Sheets", description: nil,
                           frame: CGRect(x: 40, y: 20, width: 96, height: 24), enabled: true)
     }
-    func count(_ container: Int) -> Int { reads += 1; return container == -2 ? 0 : 1_000_000 }
+    func count(_ container: Int) -> Int { reads += 1; return 1_000_000 }
     func slice(_ container: Int, start: Int, limit: Int) -> [Int] {
         #expect(container < 1_000_000)
         reads += 1
@@ -251,7 +245,7 @@ private final class LargeWindow: ContextReading {
     #expect(reader.ranges.contains { $0.lowerBound > 900_000 })
 }
 
-@Test func hugeWindowCanValidateALocalTranslationBeforeTryingTheMenuBar() {
+@Test func hugeWindowCanValidateALocalTranslationWithinTheBudget() {
     let reader = LargeWindow()
     reader.untranslated = true
     var pack = LanguagePack()
@@ -261,5 +255,5 @@ private final class LargeWindow: ContextReading {
     let sample = probe.examine(.sample, screen: viewport, includeExtra: false,
                                existing: [], previous: [], using: &rng)
     #expect(sample.missing.map(\.label) == ["Join Sheets"])
-    #expect(!reader.attemptedMenu && reader.reads <= Budget.maxCalls)
+    #expect(reader.reads <= Budget.maxCalls)
 }

@@ -261,3 +261,24 @@ private func dataPack(_ entries: [(UInt16, String)], aliases: [(UInt16, UInt16)]
     }
     #expect(Gettext.read(mo("Tab\0Tabs", "탭", bigEndian: false))?.isEmpty == true)
 }
+
+@Test func repeatedKeysKeepTheTranslationAndLateConflictsStillNeedContext() {
+    var pack = LanguagePack()
+    for n in 0..<80 {
+        pack.add("Avançar", language: .pt, korean: "앞으로", key: "toolbar\(n)", kind: .generic)
+    }
+    let before = Commands(application: pack, context: .browser)
+    #expect(before.lookup("Avançar", role: .button)?.word.korean == "앞으로")
+    pack.add("Avançar", language: .pt, korean: "다음", key: "wizard", kind: .generic)
+    let browser = Commands(application: pack, context: .browser)
+    #expect(browser.lookup("Avançar", role: .button) == nil)
+    #expect(browser.lookup("Avançar", role: .button, toolbar: true)?.word.korean == "앞으로")
+    #expect(browser.lookup("Avançar", role: .button, identifier: "wizard", toolbar: true)?.word.korean == "다음")
+    #expect(browser.lookup("Avançar", role: .menuItem, toolbar: true) == nil)
+    #expect(Commands(application: pack).lookup("Avançar", role: .button, toolbar: true) == nil)
+    #expect(browser.missing.isEmpty)
+    for n in 0..<18 {
+        pack.add("Avançar", language: .pt, korean: "작업 \(n)", key: "other\(n)", kind: .generic)
+    }
+    #expect(Commands(application: pack, context: .browser).lookup("Avançar", role: .button, toolbar: true) == nil)
+}

@@ -95,9 +95,10 @@ final class LabelPanel: NSPanel {
                 return display(content, at: region, compact: true)
             }
         }
-        // Icon-only controls have no visible source text beside the label.
+        // An icon can have a full AXTitle with no visible source text.
+        let compactControl = !target.role.isMenuControl && box.width < 1.7 * box.height
         let content = lettering(target.match, stage: stage, compact: false, reveal: reveal,
-                                detached: detached || !target.hasExactTitle)
+                                detached: detached || !target.hasExactTitle || compactControl)
         let size = CGSize(width: ceil(content.size().width) + 22, height: ceil(content.size().height) + 10)
         // Prefer the outside edge for menu rows. For a menu header, stay
         // close to the top edge, alongside the list rather than over its rows.
@@ -115,6 +116,32 @@ final class LabelPanel: NSPanel {
                                            menu: target.role.isMenuControl, avoiding: other)
         else { return hide() }
         return display(content, at: rect, compact: false)
+    }
+
+    /// A separate bilingual card when no real control can be anchored.
+    /// Its position never represents an Accessibility target.
+    func presentPractice(_ match: Match, window: CGRect?, avoiding other: [CGRect]) -> CGRect? {
+        let screens = NSScreen.screens
+        guard let primary = screens.first else { return hide() }
+        let area = window.map { Geometry.flip($0, primaryTop: primary.frame.maxY) }
+        let pointer = NSEvent.mouseLocation
+        func overlap(_ screen: NSScreen) -> CGFloat {
+            guard let area else { return 0 }
+            let shared = area.intersection(screen.visibleFrame)
+            return shared.isNull ? 0 : shared.width * shared.height
+        }
+        let screen = screens.filter { overlap($0) > 0 }.max { overlap($0) < overlap($1) } ??
+            screens.first(where: { $0.frame.contains(pointer) }) ?? primary
+        let text = NSMutableAttributedString(string: "Prática    ", attributes: [
+            .font: NSFont.systemFont(ofSize: 11, weight: .medium),
+            .foregroundColor: NSColor.white.withAlphaComponent(0.78)
+        ])
+        text.append(lettering(match, stage: .introduction, compact: false, reveal: true, detached: true))
+        let size = CGSize(width: ceil(text.size().width) + 26, height: ceil(text.size().height) + 14)
+        guard let rect = Geometry.practice(size: size, window: overlap(screen) > 0 ? area : nil,
+                                          screen: screen.visibleFrame, pointer: pointer, avoiding: other)
+        else { return hide() }
+        return display(text, at: rect, compact: false)
     }
 
     private func display(_ content: NSAttributedString, at rect: CGRect, compact: Bool) -> CGRect {

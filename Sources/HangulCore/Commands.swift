@@ -56,6 +56,10 @@ public struct LanguagePack: Sendable {
         let identifier: String
         let kind: Kind
 
+        func sameMeaning(as other: Entry) -> Bool {
+            korean == other.korean && kind == other.kind && input.language == other.input.language
+        }
+
         func rank(role: Role, identifier ax: String?) -> Int {
             let context = kind == .generic ? 1 : 2
             if kind != .generic && (kind == .menu) != role.isMenuControl { return 0 }
@@ -91,7 +95,15 @@ public struct LanguagePack: Sendable {
                           korean: translation, identifier: key, kind: kind)
         if var bucket = index[normalized] {
             guard !bucket.isEmpty, !bucket.contains(entry) else { return }
-            if bucket.count == 12 { index[normalized] = []; return }
+            // Repeated resource IDs are common in Chrome. At capacity,
+            // collapse equivalent variants before rejecting a new meaning.
+            if bucket.count == 12 {
+                if bucket.contains(where: { $0.sameMeaning(as: entry) }) { return }
+                guard let redundant = bucket.indices.last(where: { i in
+                    bucket.prefix(i).contains { $0.sameMeaning(as: bucket[i]) }
+                }) else { index[normalized] = []; return }
+                bucket.remove(at: redundant)
+            }
             bucket.append(entry)
             index[normalized] = bucket
         } else {
@@ -100,7 +112,7 @@ public struct LanguagePack: Sendable {
     }
 
     enum Answer { case absent, ambiguous, found(Entry) }
-    func find(_ normalized: String, role: Role, identifier: String?) -> Answer {
+    func find(_ normalized: String, role: Role, identifier: String?, preferred: String? = nil) -> Answer {
         guard let entries = index[normalized] else { return .absent }
         guard !entries.isEmpty else { return .ambiguous }
         var best = 0
@@ -118,6 +130,9 @@ public struct LanguagePack: Sendable {
             }
         }
         guard let winner else { return .absent }
+        if tied, let preferred, let match = entries.first(where: {
+            $0.korean == preferred && $0.rank(role: role, identifier: identifier) == best
+        }) { return .found(match) }
         return tied ? .ambiguous : .found(winner)
     }
 }
@@ -145,12 +160,20 @@ public final class Commands {
         self.translated = translated
     }
 
+    func navigationLabel(_ text: String) -> String? {
+        guard context == .browser, let word = Lexicon.standard.lookup(text)?.word,
+              ["Back", "Forward"].contains(word.english) else { return nil }
+        return word.korean
+    }
+
     public func lookup(_ text: String, role: Role, identifier: String? = nil,
-                       title: Bool = false, shortcut: Bool = false, frame: CGRect? = nil) -> Match? {
+                       title: Bool = false, shortcut: Bool = false, frame: CGRect? = nil,
+                       allowModel: Bool = true, toolbar: Bool = false) -> Match? {
         guard role.isControl, let normalized = Lexicon.key(text) else { return nil }
         var pending: TranslationInput?
         for (pack, origin) in [(application, Origin.application), (bundled, .bundled), (system, .system)] {
-            switch pack.find(normalized, role: role, identifier: identifier) {
+            let preferred = toolbar && role == .button && origin == .application ? navigationLabel(text) : nil
+            switch pack.find(normalized, role: role, identifier: identifier, preferred: preferred) {
             case .ambiguous: return nil
             case .absent: continue
             case .found(let entry):
@@ -162,7 +185,7 @@ public final class Commands {
             }
         }
         if let common = Lexicon.standard.lookup(text) { return common }
-        guard mode != .disabled else { return nil }
+        guard allowModel, mode != .disabled else { return nil }
         if pending == nil, mode == .automatic, title {
             pending = TranslationInput.action(text, role: role, context: context,
                                               identifier: identifier, shortcut: shortcut)

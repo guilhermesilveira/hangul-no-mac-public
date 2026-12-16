@@ -35,6 +35,19 @@ public struct Discovery {
 
     public mutating func activity(at now: TimeInterval) { lastMotion = now }
 
+    /// A closed menu, changed window or discarded result should not leave the
+    /// screen blank until the next interval. Collapse bursts into one request.
+    public mutating func restore(at now: TimeInterval) {
+        guard current != nil, period != nil || onSwitch else { return }
+        let next = now + 0.35
+        if due.map({ $0 > next }) ?? true { schedule(next) }
+    }
+
+    public mutating func suggestNow(at now: TimeInterval) {
+        guard current != nil else { return }
+        schedule(now + Self.switchDelay)
+    }
+
     public func quiet(at now: TimeInterval) -> Bool {
         guard let lastMotion else { return true }
         return now - lastMotion >= 0.3
@@ -44,7 +57,9 @@ public struct Discovery {
     /// No catch-up burst when a device wakes or the user returns.
     public mutating func take(at now: TimeInterval, busy: Bool, idleFor: TimeInterval) -> Bool {
         guard let due, now >= due else { return false }
-        let blocked = busy || !quiet(at: now)
+        // Motion may defer a cue briefly. Moving the mouse continuously
+        // must not skip an entire round when the AX worker is available.
+        let blocked = busy || (!quiet(at: now) && now < retryUntil)
         if blocked && now < retryUntil && idleFor < Self.idleLimit {
             self.due = now + 0.35
             return false

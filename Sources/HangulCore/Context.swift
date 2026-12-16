@@ -3,7 +3,7 @@ import CoreGraphics
 
 public protocol ContextReading: AccessReading {
     func focusedWindow() -> Element?
-    func menuBar() -> Element?
+    func bounds(_ window: Element) -> CGRect?
     func hit(_ point: CGPoint) -> Element?
     func owns(_ node: Element) -> Bool
     func shownMenu(_ node: Element) -> Element?
@@ -11,7 +11,7 @@ public protocol ContextReading: AccessReading {
 }
 
 public extension ContextReading {
-    func menuBar() -> Element? { nil }
+    func bounds(_ window: Element) -> CGRect? { nil }
 }
 
 private extension Role {
@@ -20,6 +20,8 @@ private extension Role {
 
 public enum Interaction<Node> {
     case sample
+    case validate
+    case menuCheck(CGPoint)
     case translated(CGRect, TranslationInput)
     case hover(CGPoint)
     case click(CGPoint)
@@ -33,6 +35,8 @@ public enum Interaction<Node> {
 
     public var isSample: Bool {
         if case .sample = self { return true }
+        if case .validate = self { return true }
+        if case .menuCheck = self { return true }
         if case .translated = self { return true }
         return false
     }
@@ -48,13 +52,16 @@ public struct Resolution<Node> {
     public var extras: [Neighbor<Node>] = []
     public var extra: Neighbor<Node>? { extras.first }
     public var missing: [TranslationInput] = []
+    public var window: CGRect?
+    public var menuFrame: CGRect?
+    public var menuVisible: Bool?
 }
 
 public extension Probe where Reader: ContextReading {
     /// A title found while sampling siblings may be offscreen or occluded.
     /// Check it against a real hit before passing a miss to either model.
-    func visibleMisses(for trigger: Interaction<Node>, screen: CGRect, skipping count: Int = 0) -> [TranslationInput] {
-        commands.missing.dropFirst(count).filter { input in
+    func visibleMisses(for trigger: Interaction<Node>, screen: CGRect) -> [TranslationInput] {
+        commands.missing.filter { input in
             guard let box = commands.pendingFrames[input] else { return false }
             let center = CGPoint(x: box.midX, y: box.midY)
             guard screen.contains(center) else { return false }
@@ -62,16 +69,14 @@ public extension Probe where Reader: ContextReading {
             case .click(let point), .hover(let point):
                 if box.contains(point) { return true } // hit-tested by examine
             case .selected: return true
-            case .translated: return false
+            case .translated, .validate, .menuCheck: return false
             case .sample, .opened: break
             }
             guard !reader.exhausted, let hit = reader.hit(center) else { return false }
             let (node, role) = resolve(hit)
             guard role == input.role, let info = reader.attributes(node, role: role),
                   info.enabled, info.frame.contains(center) else { return false }
-            let title = info.title ?? ""
-            let label = title.isEmpty ? info.description ?? "" : title
-            return Lexicon.key(label) == Lexicon.key(input.label)
+            return Lexicon.key(info.label) == Lexicon.key(input.label)
         }
     }
 
@@ -84,14 +89,7 @@ public extension Probe where Reader: ContextReading {
         let limit = min(3, max(1, quantity))
         var result = resolveControls(trigger, screen: screen, includeExtra: includeExtra,
                                      existing: existing, previous: previous, limit: limit, using: &generator)
-        // Reserve the remaining AX calls for validating actual window labels
-        // before spending any on the optional menu-bar fallback.
-        let checked = commands.missing.count
         result.missing = visibleMisses(for: trigger, screen: screen)
-        if case .sample = trigger, !menusOnly, result.extras.isEmpty, !reader.exhausted {
-            result.extras = sampleMenuBar(screen: screen, previous: previous, quantity: limit, using: &generator)
-            result.missing += visibleMisses(for: trigger, screen: screen, skipping: checked)
-        }
         return result
     }
 
@@ -107,16 +105,37 @@ public extension Probe where Reader: ContextReading {
         var allowSuggestion = includeExtra
 
         switch trigger {
+        case .menuCheck(let point):
+            // A few applications expose menu rows but skip open/close
+            // notifications. Only the role at the edge of one row is needed.
+            if let hit = reader.hit(point) {
+                let (_, role) = resolve(hit)
+                result.menuVisible = role == .menuItem || role == .menu
+            } else if !reader.exhausted {
+                result.menuVisible = false
+            }
+            return result
+        case .validate:
+            if !menusOnly {
+                result.extras = existing.prefix(limit).filter { item in
+                    let box = item.target.frame
+                    return !item.target.role.isMenuControl && screen.contains(CGPoint(x: box.midX, y: box.midY))
+                        && isVisible(item.target)
+                }
+            }
+            return result
         case .sample:
             if !menusOnly {
-                result.extras = sampleWindow(screen: screen, previous: previous, quantity: limit, using: &generator)
+                result.extras = sampleWindow(screen: screen, previous: previous, quantity: limit,
+                                             frame: &result.window, using: &generator)
             }
             return result
         case .translated(let box, let input):
             // The worker may have finished after a click, a layout change
             // or a new window. Reacquire and verify exactly the old control.
             let point = CGPoint(x: box.midX, y: box.midY)
-            guard !menusOnly, screen.contains(point), let hit = reader.hit(point) else { return result }
+            guard !menusOnly, !input.role.isMenuControl, screen.contains(point),
+                  let hit = reader.hit(point) else { return result }
             let (node, role) = resolve(hit)
             guard role == input.role, let fresh = target(node, role: role),
                   fresh.match.label == input.label, !previous.contains(fresh.id),
@@ -128,6 +147,9 @@ public extension Probe where Reader: ContextReading {
         case .opened(let menu):
             guard reader.owns(menu), reader.role(menu) == .menu else { return result }
             container = menu
+            // Keep a way to detect closing even when no row is translated
+            // or the user has turned off the extra green suggestions.
+            result.menuFrame = reader.bounds(menu)
             if let header = reader.parent(menu) {
                 kind = reader.role(header)
                 if kind.isMenuControl { source = header }
@@ -187,77 +209,91 @@ public extension Probe where Reader: ContextReading {
         return result
     }
 
-    /// One random slice of the focused window, plus at most one shallow
-    /// group. No document traversal. Window and group titles are never read.
+    /// A small set of AX hit tests can bypass many anonymous browser
+    /// containers. An alternative walk follows only structural controls,
+    /// never fields, lists, tables, documents, menu headings or page text.
     private func sampleWindow<R: RandomNumberGenerator>(
-        screen: CGRect, previous: Set<Int>, quantity: Int, using generator: inout R
+        screen: CGRect, previous: Set<Int>, quantity: Int, frame: inout CGRect?, using generator: inout R
     ) -> [Neighbor<Node>] {
         guard !reader.exhausted, let window = reader.focusedWindow(), reader.owns(window),
               [.window, .sheet].contains(reader.role(window)) else { return [] }
-        func slice(_ group: Node, cap: Int, using generator: inout R) -> [Node] {
-            guard !reader.exhausted else { return [] }
-            let count = reader.count(group)
-            guard count > 0 else { return [] }
-            // Leave at least five of the 30 reads for checking the center
-            // of a control, including the case where we hit its child icon.
-            let limit = min(count, cap, 10 - 2 * quantity)
-            let start = Int.random(in: 0...(count - limit), using: &generator)
-            return reader.slice(group, start: start, limit: limit).prefix(limit).shuffled(using: &generator)
+        frame = reader.bounds(window)
+        var pool: [(node: Node, target: Target, group: Node)] = []
+        var seen: [Node] = []
+        func consider(_ node: Node, _ role: Role, _ group: Node, point: CGPoint? = nil) {
+            guard role.isControl, !role.isMenuControl, !reader.exhausted,
+                  seen.count < 6, !seen.contains(where: { reader.same($0, node) }) else { return }
+            seen.append(node)
+            guard let item = target(node, role: role), !previous.contains(item.id),
+                  point.map({ item.frame.contains($0) }) ?? true else { return }
+            let center = CGPoint(x: item.frame.midX, y: item.frame.midY)
+            guard screen.contains(center), frame?.contains(center) ?? true else { return }
+            pool.append((node, item, group))
         }
-        var controls: [(node: Node, role: Role, group: Node)] = []
-        var groups: [(Node, Role)] = []
-        for child in slice(window, cap: 7, using: &generator) {
-            guard !reader.exhausted else { return [] }
-            let kind = reader.role(child)
-            if kind.isControl && !kind.isMenuControl { controls.append((child, kind, window)) }
-            if kind.isGroup { groups.append((child, kind)) }
-        }
-        // Favor toolbars and tab groups while still giving other visible
-        // groups a chance on later samples of the same window.
-        let preferred = groups.first(where: { $0.1.isSpecificGroup })
-        let choice = Int.random(in: 0..<3, using: &generator) == 0 ? groups.first : preferred ?? groups.first
-        if let (group, _) = choice {
-            for child in slice(group, cap: 6, using: &generator) {
-                guard !reader.exhausted else { return [] }
-                let kind = reader.role(child)
-                if kind.isControl && !kind.isMenuControl { controls.append((child, kind, group)) }
+        if useHitHints, let frame {
+            for point in layout.hints(in: frame, using: &generator) {
+                guard !reader.exhausted else { break }
+                guard screen.contains(point), let hit = reader.hit(point) else { continue }
+                let (node, kind) = resolve(hit)
+                consider(node, kind, window, point: point)
+                if pool.filter({ !$0.target.isWindowButton }).count >= quantity { break }
             }
         }
-        return pick(controls.shuffled(using: &generator), screen: screen, previous: previous, quantity: quantity)
-    }
 
-    /// Terminals and document-only windows often have no eligible button.
-    /// Try their visible menu headings without opening any menu.
-    private func sampleMenuBar<R: RandomNumberGenerator>(
-        screen: CGRect, previous: Set<Int>, quantity: Int, using generator: inout R
-    ) -> [Neighbor<Node>] {
-        guard let bar = reader.menuBar(), reader.owns(bar) else { return [] }
-        let count = reader.count(bar)
-        guard count > 0 else { return [] }
-        let n = min(count, 8)
-        let offset = Int.random(in: 0...(count - n), using: &generator)
-        var controls: [(Node, Role, Node)] = []
-        for item in reader.slice(bar, start: offset, limit: n).prefix(n).shuffled(using: &generator) {
-            guard !reader.exhausted else { break }
-            if reader.role(item) == .menuBarItem { controls.append((item, .menuBarItem, bar)) }
+        // Examine at most seven containers in total, with deeper steps
+        // restricted to small child slices. Never request AXChildren in full.
+        var stack: [(node: Node, depth: Int, web: Bool)] = [(window, 0, false)]
+        var visited: [Node] = []
+        func mayContinue() -> Bool {
+            guard !reader.exhausted, seen.count < 6 else { return false }
+            if pool.isEmpty && commands.missing.isEmpty { return reader.remainingCalls > 2 }
+            return reader.remainingCalls > 5
         }
-        return pick(controls, screen: screen, previous: previous, quantity: quantity)
-    }
-
-    /// Prefer a first encounter over a review. Still random among equal
-    /// scores, and never repeat a member of the previous automatic round.
-    private func pick(_ controls: [(Node, Role, Node)], screen: CGRect,
-                      previous: Set<Int>, quantity: Int) -> [Neighbor<Node>] {
-        var pool: [(element: Node, target: Target, group: Node, score: Int)] = []
-        for (node, role, group) in controls.prefix(6) {
-            guard !reader.exhausted else { break }
-            guard let item = target(node, role: role), !previous.contains(item.id),
-                  screen.contains(CGPoint(x: item.frame.midX, y: item.frame.midY)) else { continue }
-            pool.append((node, item, group, progress?.score(item.id) ?? 0))
+        while visited.count < 7 && mayContinue(),
+              pool.filter({ !$0.target.isWindowButton }).count < quantity,
+              let (node, depth, web) = stack.popLast() {
+            guard !visited.contains(where: { reader.same($0, node) }) else { continue }
+            visited.append(node)
+            let count = reader.count(node)
+            guard count > 0, !reader.exhausted else { continue }
+            let cap = depth == 0 ? 7 : 6
+            let limit = min(count, cap, 10 - 2 * quantity)
+            let start = Int.random(in: 0...(count - limit), using: &generator)
+            var children: [Node]
+            if count > limit && layout != .standard && start > 0 {
+                // Keep a leading toolbar or app sidebar in the sample even
+                // when the rest of a long container is sampled farther down.
+                let leading = min(2, start)
+                children = reader.slice(node, start: 0, limit: leading)
+                if !reader.exhausted {
+                    children += reader.slice(node, start: start + leading, limit: limit - leading)
+                }
+            } else {
+                children = reader.slice(node, start: start, limit: limit)
+            }
+            var groups: [(Node, Role)] = []
+            for child in children.prefix(limit).shuffled(using: &generator) {
+                guard mayContinue() else { break }
+                let kind = reader.role(child)
+                if kind.isControl && !kind.isMenuControl {
+                    consider(child, kind, node)
+                } else if depth < 6, kind.isGroup || kind == .layoutItem || kind == .layoutArea ||
+                            kind == .scrollArea || (kind == .webArea && layout == .t3 && !web) {
+                    groups.append((child, kind))
+                }
+            }
+            // Search a toolbar ahead of decorative wrappers. Ordinary
+            // groups get a new order on subsequent rounds.
+            for (group, kind) in groups.sorted(by: { !$0.1.isSpecificGroup && $1.1.isSpecificGroup }) {
+                stack.append((group, depth + 1, web || kind == .webArea))
+            }
         }
-        var result: [Neighbor<Node>] = []
+        var result = [Neighbor<Node>]()
         var used = Set<Int>()
-        for (node, candidate, group, _) in pool.sorted(by: { $0.score < $1.score }) {
+        func rank(_ item: Target) -> Int {
+            (item.isWindowButton ? 10 : 0) + (progress?.score(item.id) ?? 0)
+        }
+        for (node, candidate, group) in pool.sorted(by: { rank($0.target) < rank($1.target) }) {
             guard result.count < quantity, !reader.exhausted else { break }
             guard !used.contains(candidate.id), isVisible(candidate, original: node) else { continue }
             used.insert(candidate.id)
@@ -272,6 +308,7 @@ public extension Probe where Reader: ContextReading {
         if let original, reader.same(hit, original) { return true }
         let (node, role) = resolve(hit)
         guard role == candidate.role, let found = target(node, role: role) else { return false }
-        return found.match == candidate.match && found.frame.insetBy(dx: -1, dy: -1).contains(point)
+        return found.match == candidate.match && abs(found.frame.midX - point.x) <= 2
+            && abs(found.frame.midY - point.y) <= 2
     }
 }

@@ -85,9 +85,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             entry.state = checked ? .on : .off
             menu.addItem(entry)
         }
-        add(preferences.trusted ? "Hangul no Mac" : "Falta permitir Acessibilidade", nil)
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+        add("Hangul no Mac \(version)", nil)
+        if !preferences.trusted { add("Falta permitir Acessibilidade", nil) }
         add(preferences.trusted ? "Ajustes e palavras…" : "Como ativar…", #selector(showWindow), key: ",")
         add(preferences.paused ? "Retomar etiquetas" : "Pausar etiquetas", #selector(pause))
+        if preferences.trusted && !preferences.paused && !preferences.menusOnly {
+            add("Sugerir agora", #selector(suggestNow))
+        }
         menu.addItem(.separator())
         add("Apenas menus", #selector(toggleMenus), checked: preferences.menusOnly)
         add("Sugerir ao apontar e clicar", #selector(toggleExtra), checked: preferences.extra)
@@ -107,6 +112,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
 
     @objc private func pause() { preferences.paused.toggle() }
     @objc private func toggleMenus() { preferences.menusOnly.toggle() }
+    @objc private func suggestNow() {
+        DispatchQueue.main.async { [weak self] in self?.coach.suggestNow() }
+    }
     @objc private func toggleExtra() { preferences.extra.toggle() }
     @objc private func toggleSwitch() { preferences.onSwitch.toggle() }
     @objc private func toggleDiscovery() { preferences.discovery.toggle() }

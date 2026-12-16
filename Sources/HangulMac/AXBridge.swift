@@ -27,7 +27,7 @@ final class AXBridge {
         pending = nil
     }
 
-    func watch(_ next: pid_t?) {
+    func watch(_ next: pid_t?, layout: WindowLayout = .standard) {
         guard next != pid else { return }
         invalidate()
         pid = next
@@ -37,7 +37,7 @@ final class AXBridge {
         }
         guard let next else { return }
         queue.async { [weak self] in
-            guard let registration = Self.register(next) else { return }
+            guard let registration = Self.register(next, layout: layout) else { return }
             DispatchQueue.main.async {
                 guard let self, self.pid == next, self.observer == nil else { return }
                 self.observer = registration.observer
@@ -48,7 +48,15 @@ final class AXBridge {
 
     private struct Registration: @unchecked Sendable { let observer: AXObserver }
 
-    private static func register(_ pid: pid_t) -> Registration? {
+    private static func register(_ pid: pid_t, layout: WindowLayout) -> Registration? {
+        let app = AXUIElementCreateApplication(pid)
+        // Chromium and Electron use the application role getter as an
+        // accessibility activation signal. Ask once, before probing the
+        // window, without setting AXManualAccessibility or any other flag.
+        if layout != .standard {
+            var role: CFTypeRef?
+            _ = AXUIElementCopyAttributeValue(app, kAXRoleAttribute as CFString, &role)
+        }
         var candidate: AXObserver?
         let status = AXObserverCreate(pid, { emitter, element, name, _ in
             // Installed only on the main run loop. Stale app events are ignored.
@@ -57,7 +65,6 @@ final class AXBridge {
             bridge.onEvent?(element, name as String)
         }, &candidate)
         guard status == .success, let observer = candidate else { return nil }
-        let app = AXUIElementCreateApplication(pid)
         for name in [kAXMenuOpenedNotification, kAXMenuClosedNotification,
                      kAXMenuItemSelectedNotification, kAXFocusedWindowChangedNotification,
                      kAXWindowMovedNotification, kAXWindowResizedNotification,
@@ -86,7 +93,7 @@ final class AXBridge {
                 let followup = self.pending
                 self.pending = nil
                 if ticket == self.generation, inspect.pid == self.pid,
-                   !((inspect.trigger.isHover || inspect.trigger.isSample) && followup != nil) {
+                   !(inspect.trigger.isHover && followup != nil) {
                     self.onResult?(inspect, result)
                 }
                 if let followup { self.send(followup) }

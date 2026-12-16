@@ -11,6 +11,7 @@ final class Preferences: ObservableObject {
         static let suggestions = "number-of-suggestions"
         static let interval = "suggestion-seconds"
         static let onSwitch = "suggest-on-activation"
+        static let practice = "practice-without-anchor"
         static let menus = "menus-only"
         static let extra = "one-more"
         static let inline = "inline-when-ready"
@@ -26,6 +27,7 @@ final class Preferences: ObservableObject {
     var lastPack: (labels: Int, system: Int, bundled: Int, truncated: Bool)?
     // Ephemeral snapshot for testing on the destination machine. No log.
     var lastProbe: (calls: Int, milliseconds: Double, matched: Bool)?
+    var lastWindow: (calls: Int, milliseconds: Double, outcome: String)?
     @Published var paused: Bool { didSet { change(Key.paused, paused) } }
     @Published var menusOnly: Bool { didSet { change(Key.menus, menusOnly) } }
     @Published var extra: Bool { didSet { change(Key.extra, extra) } }
@@ -34,6 +36,7 @@ final class Preferences: ObservableObject {
     @Published var suggestionCount: Int { didSet { change(Key.suggestions, suggestionCount) } }
     @Published var interval: Int { didSet { change(Key.interval, interval) } }
     @Published var onSwitch: Bool { didSet { change(Key.onSwitch, onSwitch) } }
+    @Published var practice: Bool { didSet { change(Key.practice, practice) } }
     @Published var inline: Bool { didSet { change(Key.inline, inline) } }
     var onChange: (() -> Void)?
     var onMove: ((Int, Stage) -> Void)?
@@ -43,7 +46,7 @@ final class Preferences: ObservableObject {
 
     init() {
         let defaults = UserDefaults.standard
-        defaults.register(defaults: [Key.extra: true, Key.inline: true, Key.discovery: true,
+        defaults.register(defaults: [Key.extra: true, Key.inline: true, Key.discovery: true, Key.practice: true,
                                      Key.interval: Discovery.defaultSeconds, Key.suggestions: 1])
         self.translationMode = TranslationMode(rawValue: defaults.string(forKey: Key.translation) ?? "") ?? .automatic
         self.suggestionCount = min(3, max(1, defaults.integer(forKey: Key.suggestions)))
@@ -53,6 +56,7 @@ final class Preferences: ObservableObject {
         self.book = ProgressBook(saved: defaults.data(forKey: Key.progress),
                                  discovered: defaults.data(forKey: Key.discovered))
         self.discovery = defaults.bool(forKey: Key.discovery)
+        self.practice = defaults.bool(forKey: Key.practice)
         self.paused = defaults.bool(forKey: Key.paused)
         self.menusOnly = defaults.bool(forKey: Key.menus)
         self.extra = defaults.bool(forKey: Key.extra)

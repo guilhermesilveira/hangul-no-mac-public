@@ -95,6 +95,8 @@ struct SettingsView: View {
     private var status: String {
         if !preferences.trusted { return "Aguardando Acessibilidade" }
         if preferences.paused { return "Etiquetas pausadas" }
+        if preferences.menusOnly { return "Apenas menus · sugestões na janela desligadas" }
+        if !preferences.discovery && !preferences.onSwitch { return "Sugestões automáticas desligadas" }
         return "Ativo nos outros apps"
     }
 
@@ -103,7 +105,7 @@ struct SettingsView: View {
             VStack(alignment: .leading, spacing: 18) {
                 if !preferences.trusted { permissionView }
                 VStack(alignment: .leading, spacing: 12) {
-                    Text("Experimente no Finder").font(.headline)
+                    Text("Experimente em outra janela").font(.headline)
                     HStack(spacing: 10) {
                         Text("Arquivo").fontWeight(.semibold)
                         Text("파일").foregroundStyle(mint).fontWeight(.semibold)
@@ -117,8 +119,8 @@ struct SettingsView: View {
                                 .background(sea, in: RoundedRectangle(cornerRadius: 7))
                         }
                     }.font(.body)
-                    Text("Pare sobre um botão ou abra o menu Arquivo. A etiqueta azul acompanha você. A verde sugere outro comando visível.")
-                    Text("O Hangul procura a tradução do próprio app e usa os recursos do macOS e o vocabulário básico como apoio.")
+                    Text("Alterne para o Chrome ou o T3 Code. A sugestão verde fica na janela até a próxima troca. Para escolher outra antes disso, use 한 → Sugerir agora.")
+                    Text("Ao abrir um menu, a dica fica enquanto ele estiver aberto. Ao clicar em um comando, a confirmação azul dura alguns segundos.")
                     Text("Após quatro encontros, o coreano ganha destaque. Pare sobre ele por mais um segundo para rever o original.")
                 }.frame(maxWidth: .infinity, alignment: .leading)
                     .padding(16).background(.quaternary.opacity(0.55), in: RoundedRectangle(cornerRadius: 14))
@@ -129,6 +131,13 @@ struct SettingsView: View {
                 option("Apenas menus", detail: "Limita as etiquetas aos menus que você usa e suspende sugestões automáticas na janela.", binding: $preferences.menusOnly)
                 option("Coreano sobre o texto conhecido", detail: "Em menus, cobre o título quando há espaço. Desative para usar sempre uma etiqueta ao lado.", binding: $preferences.inline)
                 Text("Feche a janela e procure 한 na barra de menus para pausar ou ajustar o app.").font(.callout).foregroundStyle(.secondary)
+                if let window = preferences.lastWindow {
+                    Divider()
+                    Label("Última busca na janela", systemImage: "macwindow").font(.headline)
+                    Text(window.outcome).font(.callout)
+                    Text("\(window.calls) consultas AX em \(window.milliseconds, specifier: "%.1f") ms")
+                        .font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                }
                 if let pack = preferences.lastPack {
                     Divider()
                     Label("Recursos de idioma", systemImage: "character.book.closed").font(.headline)
@@ -166,7 +175,7 @@ struct SettingsView: View {
                 .font(.callout).foregroundStyle(.secondary)
             option("Sugerir ao trocar de app", detail: "Ao usar ⌘ Tab ou mudar de aplicativo, mostra uma sugestão assim que a janela estiver pronta.", binding: $preferences.onSwitch)
                 .disabled(preferences.menusOnly)
-            option("Renovar no mesmo app", detail: "Escolhe outros comandos mesmo com o mouse parado. Pausa após três minutos sem atividade no Mac.", binding: $preferences.discovery)
+            option("Renovar no mesmo app", detail: "O intervalo indica quando trocar a palavra. A sugestão continua visível entre as trocas. Pausa após três minutos sem atividade.", binding: $preferences.discovery)
                 .disabled(preferences.menusOnly)
             HStack {
                 Text("Intervalo").fontWeight(.medium)
@@ -177,6 +186,8 @@ struct SettingsView: View {
                     }
                 }.labelsHidden().pickerStyle(.segmented).frame(width: 264)
             }.disabled(preferences.menusOnly || !preferences.discovery)
+            option("Cartão de prática", detail: "Se nenhum botão ou aba servir, mostra uma expressão do app em um canto. O cartão se afasta do ponteiro.", binding: $preferences.practice)
+                .disabled(preferences.menusOnly)
             option("Sugerir ao apontar e clicar", detail: "Inclui comandos vizinhos do mesmo grupo ou menu.", binding: $preferences.extra)
         }
     }

@@ -11,6 +11,7 @@ final class AXReader: ContextReading {
     private var budget: Budget
     private var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
     var exhausted: Bool { budget.exhausted(at: now) }
+    var remainingCalls: Int { max(0, Budget.maxCalls - budget.calls) }
     var calls: Int { budget.calls }
 
     init(system: AXUIElement, pid: pid_t) {
@@ -55,8 +56,27 @@ final class AXReader: ContextReading {
         return Role(rawValue: name) ?? .other
     }
 
-    func focusedWindow() -> Element? { appElement(kAXFocusedWindowAttribute) }
-    func menuBar() -> Element? { appElement(kAXMenuBarAttribute) }
+    func focusedWindow() -> Element? { appElement(kAXFocusedWindowAttribute) ?? appElement(kAXMainWindowAttribute) }
+
+    func bounds(_ window: Element) -> CGRect? {
+        var result: CFArray?
+        let names = [kAXPositionAttribute, kAXSizeAttribute] as CFArray
+        guard take(), ok(AXUIElementCopyMultipleAttributeValues(window, names, [], &result)),
+              let pair = result as? [AnyObject], pair.count == 2 else { return nil }
+        return rect(pair[0], pair[1])
+    }
+
+    private func rect(_ positionValue: AnyObject, _ sizeValue: AnyObject) -> CGRect? {
+        guard CFGetTypeID(positionValue) == AXValueGetTypeID(),
+              CFGetTypeID(sizeValue) == AXValueGetTypeID() else { return nil }
+        var position = CGPoint.zero, size = CGSize.zero
+        let p = positionValue as! AXValue, s = sizeValue as! AXValue
+        guard AXValueGetType(p) == .cgPoint, AXValueGetType(s) == .cgSize,
+              AXValueGetValue(p, .cgPoint, &position), AXValueGetValue(s, .cgSize, &size),
+              position.x.isFinite, position.y.isFinite,
+              size.width.isFinite, size.width > 0, size.height.isFinite, size.height > 0 else { return nil }
+        return CGRect(origin: position, size: size)
+    }
 
     private func appElement(_ key: String) -> Element? {
         let app = AXUIElementCreateApplication(pid)
@@ -80,24 +100,21 @@ final class AXReader: ContextReading {
     func attributes(_ element: Element, role: Role) -> Attributes? {
         guard role.isControl, take() else { return nil }
         var names = [kAXTitleAttribute, kAXDescriptionAttribute, kAXPositionAttribute,
-                     kAXSizeAttribute, kAXEnabledAttribute, kAXIdentifierAttribute]
+                     kAXSizeAttribute, kAXEnabledAttribute, kAXIdentifierAttribute,
+                     kAXHelpAttribute, kAXSubroleAttribute]
         if role == .menuItem { names.append(kAXMenuItemCmdCharAttribute) }
         var result: CFArray?
         guard ok(AXUIElementCopyMultipleAttributeValues(element, names as CFArray, [], &result)),
               let fields = result as? [AnyObject], fields.count == names.count,
-              CFGetTypeID(fields[2]) == AXValueGetTypeID(), CFGetTypeID(fields[3]) == AXValueGetTypeID()
+              let frame = rect(fields[2], fields[3])
         else { return nil }
-        var position = CGPoint.zero, size = CGSize.zero
-        let p = fields[2] as! AXValue, s = fields[3] as! AXValue
-        guard AXValueGetType(p) == .cgPoint, AXValueGetType(s) == .cgSize,
-              AXValueGetValue(p, .cgPoint, &position), AXValueGetValue(s, .cgSize, &size)
-        else { return nil }
-        let shortcut = fields.count == 7 ? (fields[6] as? String) : nil
+        let shortcut = fields.count == 9 ? (fields[8] as? String) : nil
         return Attributes(title: fields[0] as? String, description: fields[1] as? String,
-                          frame: CGRect(origin: position, size: size),
+                          frame: frame,
                           enabled: (fields[4] as? NSNumber)?.boolValue ?? true,
                           identifier: fields[5] as? String,
-                          hasShortcut: shortcut?.count == 1 && shortcut?.first?.isLetter == true)
+                          hasShortcut: shortcut?.count == 1 && shortcut?.first?.isLetter == true,
+                          help: fields[6] as? String, subrole: fields[7] as? String)
     }
 
     func count(_ container: Element) -> Int {
