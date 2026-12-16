@@ -108,6 +108,30 @@ test('queue coalesces repeats, keeps senses separate and evicts old answers', as
   await assert.rejects(slow([a,b]),{status:429});
 });
 
+test('the Korean vocabulary separates dispatch, delivery, submission, and the verb enviar', async t => {
+  const cases = [
+    ['envio', 'Eu envio o pedido amanhã.', '배송', '보내다'],
+    ['envio', 'Eu já envio para você.', '보내드립니다', '보내다'],
+    ['envio', 'Eu envio o formulário.', '제출하다', '제출하다'],
+    ['envio', 'O envio do pedido é grátis.', '배송', '발송'],
+    ['envio', 'Eu envio uma confirmação do envio do pedido.', '배송', '배송'],
+    ['Data de envio', 'Data de envio do pacote', '배송일', '발송일'],
+    ['data prevista de envio', 'A data prevista de envio mudou.', '예정 배송일', '발송 예정일'],
+    ['data de envio', 'Confira a data de envio do formulário.', '제출일', '제출일'],
+    ['data de entrega', 'Confira a data de entrega do pacote.', '배송일', '배송일'],
+    ['shipping date', 'The shipping date is shown below.', '배송일', '발송일', 'en'],
+    ['delivery date', 'The delivery date is shown below.', '배송일', '배송일', 'en']
+  ];
+  const {post} = await fixture(t, async item => cases.find(c=>c[1]===item.sentence)[2]);
+  for (const batch of [cases.slice(0,6), cases.slice(6)]) {
+    const items = batch.map(([term,sentence,,,source='pt'])=>({source,term,sentence}));
+    const response = await post('/v1/translate', {target:'ko',items});
+    assert.deepEqual((await response.json()).translations,batch.map(c=>c[3]));
+  }
+  assert.equal(validateOutput('shipping', {source:'pt',target:'en',term:'envio',sentence:'Eu envio o pedido.'}), 'shipping');
+  assert.equal(validateOutput('<b>배송</b>', {source:'pt',target:'ko',term:'envio',sentence:'Eu envio o pedido.'}), '');
+});
+
 test('invalid outputs are omitted, not interpreted as markup or copied into errors', async t => {
   for (const raw of ['<script>','a sentence','출발\n설명',null,'','출발!','출발발'.repeat(80)]) {
     assert.equal(validateOutput(raw,{target:'ko',term:'partida'}),'');

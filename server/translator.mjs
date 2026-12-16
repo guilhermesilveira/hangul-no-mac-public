@@ -34,13 +34,39 @@ export function checkedRequest(body) {
   });
 }
 
-export function validateOutput(raw, { target, term }) {
+// Keep these senses aligned with the reader's vocabulary IDs. Hy-MT3 can
+// return the delivery date for the day an order leaves the warehouse, or
+// a shipping noun for "eu envio". Preserve other senses, e.g. 제출일.
+function koreanShippingSense(answer, {source, term, sentence = ''}) {
+  if (source !== 'pt' && source !== 'en') return answer;
+  const key = normalize(term);
+  if (source === 'pt' && key === 'envio') {
+    const text = normalize(sentence);
+    // No position is supplied when a sentence contains both senses.
+    if (text.match(/(?<!\p{L})envio(?!\p{L})/gu)?.length !== 1) return answer;
+    if (/(?<!\p{L})eu (?:(?:não|já|sempre|também|ainda|te|lhe) )?envio(?!\p{L})/u.test(text) &&
+        (!answer.endsWith('다') || answer.endsWith('니다'))) return '보내다';
+    if (/(?<!\p{L})(?:o|do|no|pelo) envio (?:do|da|de) (?:pedido|pacote|encomenda)(?!\p{L})/u.test(text)) return '발송';
+  }
+  if (/^(?:배송|배달)(?:일| 날짜| 일자)$/.test(answer) &&
+      /^(?:data (?:de envio|do envio|de expedição|de postagem)|(?:shipping|ship|shipment|dispatch) date|date of (?:shipment|dispatch))$/.test(key)) {
+    return '발송일';
+  }
+  if (/^(?:예정 )?(?:배송|배달) ?(?:예정)?일$/.test(answer) &&
+      /^(?:data (?:prevista (?:de|para(?: o)?)|estimada de) envio|data de envio prevista|(?:estimated|expected|scheduled) ship(?:ping)? date)$/.test(key)) {
+    return '발송 예정일';
+  }
+  return answer;
+}
+
+export function validateOutput(raw, item) {
+  const { target, term } = item;
   if (typeof raw !== 'string' || raw.length > 120 || /[\r\n]/.test(raw.trim())) return '';
   const answer = raw.trim().normalize('NFC').replace(/\s+/gu,' ').replace(/^[“"「]|[”"」。.]$/gu,'');
   if (!answer || answer.length > 64 || !sourceWords.test(answer) || normalize(answer) === normalize(term) ||
       !(script[target] || /\p{sc=Latin}/u).test(answer)) return '';
   if (target === 'ko' && !/^[가-힣]+(?: [가-힣]+){0,5}$/u.test(answer)) return '';
-  return answer;
+  return target === 'ko' ? koreanShippingSense(answer, item) : answer;
 }
 
 // Some Ollama imports of Hy-MT3 omit the user content from their chat template.

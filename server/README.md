@@ -72,6 +72,8 @@ Envie JSON com `Content-Type: application/json` e `Authorization: Bearer <token>
 
 Uma resposta possível é `{"translations":["경기"]}`. A ordem é preservada. Uma string vazia indica que a extensão deve manter o texto original. A qualidade depende do par de idiomas e do contexto. A saída do modelo é tratada como texto.
 
+Em coreano, o serviço corrige algumas confusões observadas no modelo para manter o progresso compatível com o dicionário da extensão. Por exemplo, “eu envio” pode exigir o verbo 보내다, enquanto o envio de uma encomenda é 발송. O serviço também distingue a data de expedição (발송일) da data de entrega (배송일). A correção preserva o sentido de 제출일 quando o contexto indica o envio de um formulário.
+
 O serviço rejeita credenciais inválidas com 401, entradas inválidas com 400, corpos grandes com 413 e filas cheias com 429. Quando o modelo está indisponível, retorna 503. Só existe uma geração por vez, com até 32 itens pendentes. Um cache em memória guarda até 2.048 hashes de pedidos e traduções curtas por até uma hora. O serviço não cria um banco de frases, histórico ou registros de corpos. O proxy e o runtime do modelo também processam os trechos. Administre os logs desses componentes em separado.
 
 ## Testar
