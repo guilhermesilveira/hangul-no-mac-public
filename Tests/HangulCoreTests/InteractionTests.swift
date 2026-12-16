@@ -1,0 +1,74 @@
+import Foundation
+import CoreGraphics
+import Testing
+@testable import HangulCore
+
+@Test func dwellDoesNotPollOrTurnMotionIntoCredits() {
+    var gate = Dwell()
+    for n in 0..<500 {
+        let time = Double(n) / 1000
+        gate.move(to: CGPoint(x: n, y: 30), now: time)
+        let emitted = gate.take(now: time)
+        #expect(emitted == nil)
+    }
+    let stop = gate.take(now: 0.7)
+    #expect(stop == CGPoint(x: 499, y: 30))
+    for n in 1..<100 {
+        gate.move(to: CGPoint(x: 498, y: 30), now: Double(n))
+        let again = gate.take(now: Double(n) + 0.5)
+        #expect(again == nil)
+    }
+    gate.move(to: CGPoint(x: 522, y: 30), now: 101)
+    let next = gate.take(now: 101.2)
+    #expect(next == CGPoint(x: 522, y: 30))
+}
+
+@Test func conversionUsesPrimaryOriginWithMultipleMonitors() {
+    let above = CGRect(x: -1340, y: -890, width: 112, height: 30)
+    let below = CGRect(x: 500, y: 1520, width: 12, height: 18)
+    let right = CGRect(x: 2395, y: 480, width: 67, height: 44)
+    for rect in [above, below, right] {
+        let flipped = Geometry.flip(rect, primaryTop: 1080)
+        #expect(Geometry.flip(flipped, primaryTop: 1080) == rect)
+    }
+    #expect(Geometry.flip(above, primaryTop: 1080).minY == 1940)
+    #expect(Geometry.flip(below, primaryTop: 1080).maxY == -440)
+}
+
+@Test func chipsFitEveryEdgeAvoidCollisionsAndDoNotCoverControls() throws {
+    let badge = CGSize(width: 115, height: 30)
+    for screen in [CGRect(x: -1600, y: 0, width: 1600, height: 900),
+                   CGRect(x: 0, y: 0, width: 1440, height: 900),
+                   CGRect(x: 180, y: 900, width: 1200, height: 800)] {
+        for x in [screen.minX, screen.midX, screen.maxX - 210] {
+            for y in [screen.minY, screen.midY, screen.maxY - 24] {
+                let control = CGRect(x: x, y: y, width: 210, height: 24)
+                let one = try #require(Geometry.adjacent(to: control, size: badge, screen: screen, menu: true, avoiding: nil))
+                let two = try #require(Geometry.adjacent(to: control, size: badge, screen: screen, menu: false, avoiding: one))
+                #expect(screen.contains(one) && screen.contains(two))
+                #expect(!control.intersects(one) && !control.intersects(two))
+                #expect(!one.intersects(two))
+            }
+        }
+    }
+    let tiny = CGRect(x: 0, y: 0, width: 60, height: 40)
+    #expect(Geometry.adjacent(to: tiny, size: badge, screen: tiny, menu: true, avoiding: nil) == nil)
+}
+
+@Test func titlesCoverOnlyMenuTextWhenThereIsRoom() throws {
+    let wide = CGRect(x: 0, y: 0, width: 240, height: 24)
+    let tiny = CGRect(x: 0, y: 0, width: 92, height: 24)
+    func target(_ role: Role, title: String? = "Open") throws -> Target {
+        try #require(Target(role: role, attributes: Attributes(title: title, description: "Open", frame: wide, enabled: true)))
+    }
+    let item = try target(.menuItem)
+    let area = try #require(Geometry.labelRegion(for: item, box: wide, source: 36, translation: 29))
+    #expect(area.minX >= 16 && area.maxX <= wide.maxX - 52)
+    #expect(Geometry.labelRegion(for: item, box: tiny, source: 36, translation: 29) == nil)
+    for other in try [target(.button), target(.checkbox), target(.menuItem, title: nil)] {
+        #expect(Geometry.labelRegion(for: other, box: wide, source: 36, translation: 29) == nil)
+    }
+    let header = try target(.menuBarItem)
+    #expect(Geometry.labelRegion(for: header, box: tiny, source: 66, translation: 31) != nil)
+    #expect(Geometry.labelRegion(for: header, box: tiny, source: 66, translation: 120) == nil)
+}
