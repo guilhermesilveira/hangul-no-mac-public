@@ -88,9 +88,133 @@ async function visit(name,html,lang='pt',origin='leitura.test') {
   await web.waitForFunction(()=>document.hasFocus() && !document.hidden);
 }
 
+async function contextChecks() {
+  await prefs({density:100});
+  const markup = 'Data <em>de</em> <strong>Envio</strong>: 18/12';
+  await visit('contexto',
+    '<p id="ship">Data de Envio: 18/12</p><p id="split">'+markup+'</p>'+
+    '<p id="form">Data de <b>envio</b> do formulário</p><p id="mail">Data de envio do e-mail</p>'+
+    '<p id="verb">Eu <strong>envio</strong> o pedido.</p><p id="noun">Envio</p>'+
+    '<p id="mutable">Data de <strong>envio</strong></p>'+
+    '<p id="number"><span>Data de envio</span><span>18/12</span></p>'+
+    '<p id="private">Data de <a href="/">envio</a></p>'+
+    '<table><tbody><tr><td>Data de</td><td>Envio</td></tr></tbody></table>'+
+    '<p id="later">Data de </p><p id="more">Pedido, data de <b>envio e livro.</b></p>'+
+    '<script>window.ref=document.querySelector("#split strong").firstChild;</script>');
+  await eventually('a whole shipping label',async()=>await text('#ship')==='발송일: 18/12');
+  assert.equal(await text('#split'),'발송일: 18/12');
+  assert.equal(await total('#split .hnw-word'),1);
+  assert.equal(await text('#form'),'제출일 do 양식');
+  assert.equal(await text('#mail'),'보낸 날짜 do 이메일');
+  assert.equal(await text('#verb'),'Eu 보내다 o 주문.');
+  assert.equal(await text('#noun'),'발송');
+  assert.equal(await text('#more'),'주문, 발송일 e 책.');
+  assert.equal(await text('#number > span:first-child'),'발송일');
+  assert.equal(await text('#number > span:last-child'),'18/12');
+  assert.equal(await text('#private a'),'envio');
+  assert(!(await text('#private')).includes('발송일'));
+  assert.equal(await text('td:last-child'),'발송');
+  const split = web.locator('#split .hnw-word');
+  await split.click();
+  assert.equal(await text('#split'),'Data de Envio: 18/12');
+  await split.click();
+  await web.mouse.move(2,2);
+  await expectScore('data de envio',5);
+  await expectScore('envio',5);
+  await expectScore('enviar',5);
+  assert.equal(await score('data de submissão'),5);
+  await split.hover();
+  await expectScore('data de envio',100);
+  assert.equal(await score('enviar'),5);
+  assert.equal(await score('envio'),5);
+  await web.mouse.move(2,2);
+  await web.evaluate(()=>document.querySelector('#mutable strong').firstChild.data='entrega');
+  await eventually('a formatted word changed',async()=>await text('#mutable')==='배송일');
+  await web.evaluate(()=>document.querySelector('#later').insertAdjacentHTML('beforeend','<span>envio</span>'));
+  await eventually('inline suffix added after first render',async()=>await text('#later')==='발송일');
+  await prefs({enabled:false});
+  await count(0);
+  assert.equal(await web.locator('#split').innerHTML(),markup);
+  assert(await web.evaluate(()=>window.ref===document.querySelector('#split strong').firstChild));
+  assert.equal(await text('#mutable'),'Data de entrega');
+  assert.equal(await text('#more'),'Pedido, data de envio e livro.');
+  await prefs({enabled:true,density:0});
+  await visit('context-en','<p>Shipping date · Delivery date · Send</p>','en','other.test');
+  await count(1);
+  assert.equal(await text('p'),'발송일 · Delivery date · Send');
+  log('Contextual dates, inline formatting, live changes, independent noun and verb progress, English reuse');
+
+  await send({type:'reset'});
+  await send({type:'score',action:'learn',ids:['enviar']});
+  await visit('selecionar-rotulo','<p id="label">Data de <strong>Envio</strong></p><p id="subject">Eu envio</p><p id="single">Envio</p>');
+  await count(1);
+  assert.equal(await text('#subject'),'Eu 보내다');
+  assert.equal(await text('#label'),'Data de Envio');
+  assert.equal(await text('#single'),'Envio');
+  await selectText('#label strong');
+  const popup=await popupForActiveTab();
+  await popup.getByText('Data de Envio').waitFor();
+  assert.equal(await popup.locator('#selected-ko').textContent(),'발송일');
+  const newPage=ctx.waitForEvent('page');
+  await popup.getByRole('button',{name:'Personalizar tradução'}).click();
+  const edit=await newPage;
+  observe(edit);
+  await edit.locator('#dialog').waitFor();
+  assert.equal(await edit.locator('#word').inputValue(),'Data de Envio');
+  assert.equal(await edit.locator('#ko').inputValue(),'발송일');
+  await edit.locator('#ko').fill('발송 날짜');
+  await edit.locator('#add [type="submit"]').click();
+  await expectScore('@pt:data de envio',100);
+  await edit.close();
+  await popup.close();
+  await web.bringToFront();
+  await eventually('custom label in place',async()=>await text('#label')==='발송 날짜');
+  assert.equal(await text('#subject'),'Eu 보내다');
+  assert.equal(await text('#single'),'Envio');
+  assert(!JSON.stringify(await storage()).includes('Eu envio'));
+  const reveal=web.locator('#label .hnw-word');
+  await reveal.click();
+  await selectText('#label .hnw-word');
+  const selected=await popupForActiveTab();
+  await selected.getByText('발송 날짜').waitFor();
+  await selected.close();
+  await web.bringToFront();
+  await send({type:'remove',id:'@pt:data de envio'});
+  await send({type:'reset'});
+  await visit('expressao-pessoal','<p id="custom">Cor da parede</p><p id="word">Parede</p>');
+  await selectText('#custom');
+  const custom=await popupForActiveTab();
+  await custom.getByText('Cor da parede').waitFor();
+  const addPage=ctx.waitForEvent('page');
+  await custom.getByRole('button',{name:'Adicionar ao vocabulário'}).click();
+  const make=await addPage;
+  observe(make);
+  await make.locator('#dialog').waitFor();
+  assert.equal(await make.locator('#word').inputValue(),'Cor da parede');
+  await make.locator('#ko').fill('벽 색깔');
+  await make.locator('#add [type="submit"]').click();
+  await expectScore('@pt:cor da parede',100);
+  await make.close();
+  await custom.close();
+  await web.bringToFront();
+  await eventually('personal expression',async()=>await text('#custom')==='벽 색깔');
+  assert.equal(await text('#word'),'Parede');
+  await send({type:'remove',id:'@pt:cor da parede'});
+  await ui.bringToFront();
+  await ui.locator('[data-view="all"]').click();
+  await ui.locator('#query').fill('envio');
+  for (const example of ['eu envio','o envio do pedido','data de envio da encomenda','data de envio do formulário']) {
+    await ui.locator('#items').getByText('“'+example+'”',{exact:true}).waitFor();
+  }
+  await ui.locator('#query').fill('');
+  await web.bringToFront();
+  log('Selecting part of a label uses the full meaning. Manual phrase overrides stay local to that expression');
+}
+
 async function exercise() {
   await launch();
   assert.deepEqual(await storage(),{});
+  await contextChecks();
   const original = '<p id="story">Casa! Flores, flores e um livro.</p><p id="other">Café.</p>';
   const protectedText = '<div id="protected"><a href="/test">casa</a><button>livro</button><input value="casa">'+
     '<textarea>livro</textarea><div contenteditable="true"><p>casa</p></div><span role="button">casa</span>'+

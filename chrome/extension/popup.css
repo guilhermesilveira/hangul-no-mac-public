@@ -26,6 +26,8 @@ output { font-size: 42px; line-height: 1.1; font-weight: 680; letter-spacing: -2
 #selection .spread { padding: 4px 0 10px; font-size: 19px; overflow-wrap: anywhere; }
 #selected-ko { color: var(--sea); }
 #save-selection { width: 100%; }
+#edit-selection { display: block; margin: 10px auto 0; }
+#selected-ko { word-break: keep-all; flex-shrink: 0; max-width: 48%; }
 .hints { display: grid; gap: 11px; padding: 15px 3px; }
 .hints div { display: flex; gap: 12px; color: #334f62; line-height: 1.4; }
 .hints b { font-weight: 620; color: var(--ink); }

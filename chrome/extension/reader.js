@@ -1,7 +1,7 @@
 'use strict';
 
-// The same isolated reader runs on the bundled practice article. Nothing from
-// a page (including its URL, title and sentences) is sent to the word store.
+// The reader stores scores by dictionary ID only. A short selection can be
+// added to the vocabulary explicitly, without sending its surrounding text.
 (() => {
   if (!document.body || document.contentType !== 'text/html' || window.top !== window) return;
   const skip = [
@@ -29,6 +29,50 @@
   const visible = () => active && !document.hidden && document.hasFocus();
   const valid = parent => parent?.isConnected && document.body?.contains(parent) &&
     !parent.isContentEditable && document.designMode !== 'on' && !parent.closest(skip);
+
+  // A label is often split into "Data de " and <strong>Envio</strong>.
+  // Walk only nearby inline formatting, never through an entire cell, link,
+  // hidden field, different language or another paragraph looking for context.
+  const formatting = new Set(['SPAN','B','STRONG','EM','I','U','S','SMALL','MARK','ABBR','BDI','Q']);
+  function inline(element) {
+    if (!formatting.has(element?.tagName) || element.hasAttribute('lang') || element.matches(skip)) return false;
+    const style = getComputedStyle(element);
+    return (style.display === 'inline' || style.display === 'contents') &&
+      style.visibility === 'visible' && style.opacity !== '0' && style.position === 'static';
+  }
+
+  function passage(node) {
+    const parts = [node];
+    if (node.length > 2048) return parts;
+    let length = node.length;
+    function extend(side, edge) {
+      let cursor = node, steps = 0;
+      while (steps++ < 32) {
+        while (!cursor[side]) {
+          if (++steps > 32 || !inline(cursor.parentElement)) return;
+          cursor = cursor.parentElement;
+        }
+        cursor = cursor[side];
+        if (cursor.nodeType === Node.COMMENT_NODE) continue;
+        while (cursor.nodeType === Node.ELEMENT_NODE) {
+          if (++steps > 32 || !inline(cursor) || !cursor[edge]) return;
+          cursor = cursor[edge];
+        }
+        if (cursor.nodeType !== Node.TEXT_NODE || owners.has(cursor) || length + cursor.length > 2048) return;
+        // Inline labels and numeric values sometimes touch in the HTML and
+        // are only separated by a CSS margin. Avoid swallowing the last word.
+        const [left, right] = side === 'nextSibling' ? [parts.at(-1), cursor] : [cursor, parts[0]];
+        if ((/\p{L}$/u.test(left.data) && /^\d/.test(right.data)) ||
+            (/\d$/.test(left.data) && /^\p{L}/u.test(right.data))) return;
+        length += cursor.length;
+        if (side === 'nextSibling') parts.push(cursor);
+        else parts.unshift(cursor);
+      }
+    }
+    extend('previousSibling','lastChild');
+    extend('nextSibling','firstChild');
+    return parts;
+  }
 
   // First find parents of text nodes, in small batches. Text is tokenized only
   // near the viewport. A long article does not score anything below the fold.
@@ -93,10 +137,14 @@
       ready.delete(node);
       const parent = node.parentElement;
       if (!visited.has(node) && !owners.has(node) && node.length <= 32768 && valid(parent)) {
-        visited.add(node);
+        const parts = passage(node);
+        for (const part of parts) {
+          visited.add(part);
+          ready.delete(part);
+        }
         const hint = parent.closest('[lang]')?.getAttribute('lang')?.toLowerCase().split(/[-_]/)[0];
-        const block = HN.analyze(node.data, hint, state.prefs.source, state.index);
-        blocks.push({ node, ...block });
+        const block = HN.analyze(parts.map(part => part.data).join(''), hint, state.prefs.source, state.index);
+        blocks.push({ parts, ...block });
         size += block.size;
       }
       if (++steps >= 128 || size >= 240 || performance.now() >= until) break;
@@ -105,7 +153,7 @@
       const picked = planner.pick(blocks, state.scores);
       for (const block of blocks) {
         const hits = block.hits.filter(item => picked.has(item));
-        if (hits.length) render(block.node, hits);
+        if (hits.length) render(block.parts, hits);
       }
     }
     let done = 0;
@@ -116,13 +164,33 @@
     if (scan.length || ready.size) schedule();
   }
 
-  // Keep the site's original Text object in place. Frameworks may retain a
-  // reference to that node and update it in place on the next navigation.
-  function render(anchor, hits) {
+  // A phrase gets a single interactive span where it starts. Consume the
+  // remaining characters in later text nodes without replacing the site's
+  // elements. Each node can be restored in place, including its whitespace.
+  function render(parts, hits) {
+    const group = new Set();
+    let offset = 0, taken = 0, i = 0;
+    for (const part of parts) {
+      const end = offset + part.length;
+      const cut = Math.max(0, Math.min(end, taken) - offset);
+      const local = [];
+      while (i < hits.length && hits[i].start < end) {
+        const hit = hits[i++];
+        local.push({ ...hit, start: hit.start - offset });
+        taken = hit.start + hit.raw.length;
+      }
+      renderPart(part, local, group, offset, cut);
+      offset = end;
+    }
+  }
+
+  function renderPart(anchor, hits, group, offset, cut) {
     const parent = anchor.parentNode;
     if (!parent?.isConnected) return;
     const original = anchor.data;
-    const record = { anchor, parent, original, prefix: original.slice(0, hits[0].start), siblings: [] };
+    const prefix = original.slice(cut, hits[0]?.start ?? original.length);
+    const record = { anchor, parent, original, group, offset, cut, prefix, siblings: [] };
+    group.add(record);
     const fragment = document.createDocumentFragment();
     const add = node => {
       owners.set(node, record);
@@ -132,7 +200,7 @@
     for (let i = 0; i < hits.length; i++) {
       const { id, raw, ko, start } = hits[i];
       const tag = document.createElement('span');
-      const info = { id, raw, ko, original: false };
+      const info = { id, raw, ko, start: offset + start, original: false };
       words.set(tag, info);
       tag.className = 'hnw-word';
       tag.setAttribute('role', 'button');
@@ -153,8 +221,8 @@
     }
     records.add(record);
     owners.set(anchor, record);
-    anchor.data = record.prefix;
-    parent.insertBefore(fragment, anchor.nextSibling);
+    if (prefix !== original) anchor.data = prefix;
+    if (fragment.firstChild) parent.insertBefore(fragment, anchor.nextSibling);
   }
 
   function paint(tag, info) {
@@ -165,12 +233,19 @@
       : info.ko + ' · Mostrar original');
   }
 
-  function discard(record) {
+  function discard(record, roots) {
+    for (const member of record.group) {
+      if (roots && member.anchor.isConnected) roots.add(member.anchor);
+      restore(member);
+    }
+  }
+
+  function restore(record) {
     if (!records.delete(record)) return;
     const { anchor, parent, prefix, original, siblings } = record;
     owners.delete(anchor);
     visited.delete(anchor);
-    if (anchor.data === prefix) anchor.data = original;
+    if (original !== prefix && anchor.data === prefix) anchor.data = original;
     for (const part of siblings) {
       owners.delete(part);
       if (words.delete(part)) {
@@ -308,6 +383,27 @@
     } while (walker.nextNode());
   }
 
+  // A framework can add the rest of a label later. Release just the passage
+  // at the insertion edge so the next idle slice sees its original text.
+  function revisitEdge(parent, node, side, edge, roots) {
+    for (let step = 0; step < 12; step++) {
+      if (!node) {
+        if (!formatting.has(parent?.tagName) || parent.matches(skip)) return;
+        node = parent[side];
+        parent = parent.parentElement;
+        continue;
+      }
+      const record = owners.get(node);
+      if (record) {
+        discard(record, roots);
+        return;
+      }
+      if (node.nodeType === Node.COMMENT_NODE) node = node[side];
+      else if (formatting.has(node.tagName) && !node.matches(skip) && node[edge]) node = node[edge];
+      else return;
+    }
+  }
+
   const changes = new MutationObserver(mutations => {
     if (!running || changedPage()) return;
     const roots = new Set();
@@ -317,14 +413,14 @@
       if (mutation.type === 'characterData') {
         const record = owners.get(target);
         if (record && (record.anchor !== target || target.data === record.prefix)) continue;
-        if (record) discard(record);
+        if (record) discard(record, roots);
         visited.delete(target);
         roots.add(target);
       } else if (mutation.type === 'attributes') {
         if (owners.has(target)) continue;
         for (const record of records) {
           if (target.contains(record.anchor)) {
-            discard(record);
+            discard(record, roots);
           }
         }
         if (valid(target)) roots.add(target);
@@ -332,7 +428,7 @@
         if (owners.has(target)) continue;
         for (const node of mutation.removedNodes) {
           const record = owners.get(node);
-          if (record) discard(record);
+          if (record) discard(record, roots);
           else if (node.nodeType === Node.ELEMENT_NODE) {
             removed = true;
             if (node.isConnected) moved = true;
@@ -342,12 +438,21 @@
             pending.get(target)?.delete(node);
           }
         }
-        for (const node of mutation.addedNodes) if (!owners.has(node)) roots.add(node);
+        let appended = false;
+        for (const node of mutation.addedNodes) {
+          if (owners.has(node) || !node.isConnected) continue;
+          roots.add(node);
+          if (node.nodeType === Node.TEXT_NODE || (formatting.has(node.tagName) && !node.matches(skip))) appended = true;
+        }
+        if (appended) {
+          revisitEdge(target, mutation.previousSibling, 'previousSibling', 'lastChild', roots);
+          revisitEdge(target, mutation.nextSibling, 'nextSibling', 'firstChild', roots);
+        }
       }
     }
     // One sweep per mutation batch, even if a framework replaced many nodes.
     if (removed) for (const item of records) {
-      if (!item.anchor.isConnected || item.anchor.parentNode !== item.parent || (moved && !valid(item.parent))) discard(item);
+      if (!item.anchor.isConnected || item.anchor.parentNode !== item.parent || (moved && !valid(item.parent))) discard(item, roots);
     }
     for (const root of roots) scan.push(walk(root));
     if (scan.length) schedule();
@@ -367,7 +472,7 @@
     inView.clear();
     pending = new WeakMap();
     visited = new WeakSet();
-    for (const record of records) discard(record);
+    for (const record of records) restore(record);
   }
 
   function start() {
@@ -442,23 +547,54 @@
     else for (const [tag, info] of words) if (updated.has(info.id)) paint(tag, info);
   }
 
-  // Only the extension's selection shortcut asks for this. Read at most one
-  // word from a normal text node, never an input, editor or whole selection.
+  // When some words have already changed, native Selection offsets refer to
+  // the generated fragments. Recover the offsets in the original passage.
+  function boundary(node, offset) {
+    if (node.nodeType !== Node.TEXT_NODE) return;
+    const tag = node.parentElement, info = words.get(tag);
+    if (info && !info.original) return;
+    const parent = info ? tag.parentElement : tag;
+    if (!valid(parent)) return;
+    const record = owners.get(info ? tag : node);
+    if (!record) return { parent, offset };
+    let start;
+    if (info) start = info.start;
+    else if (record.anchor === node) start = record.offset + record.cut;
+    else {
+      const previous = words.get(node.previousSibling);
+      if (!previous) return;
+      start = previous.start + previous.raw.length;
+    }
+    return { parent, group: record.group, offset: start + offset };
+  }
+
   function selectedWord() {
     const selection = window.getSelection();
     if (!running || !selection || selection.isCollapsed || selection.rangeCount !== 1) return;
-    const range = selection.getRangeAt(0), node = range.startContainer;
-    if (node.nodeType !== Node.TEXT_NODE || node !== range.endContainer ||
-        range.endOffset - range.startOffset > 42 || !valid(node.parentElement)) return;
-    const word = node.data.slice(range.startOffset, range.endOffset).trim();
-    const hint = node.parentElement.closest('[lang]')?.lang?.toLowerCase().split(/[-_]/)[0];
-    const context = node.data.slice(Math.max(0, range.startOffset - 240), range.endOffset + 240);
-    let { lang } = HN.analyze(context, hint, state.prefs.source, state.index);
-    const token = HN.normalize(word);
-    if (lang === 'auto') lang = state.index.en.has(token) && !state.index.pt.has(token) ? 'en' : 'pt';
-    if (!HN.personal(lang, token, '예')) return;
-    const entry = state.index[lang].get(token);
-    return { word, lang, id: entry?.id, ko: entry?.ko, known: state.scores.get(entry?.id) === 100 };
+    const range = selection.getRangeAt(0);
+    const start = boundary(range.startContainer, range.startOffset);
+    const end = boundary(range.endContainer, range.endOffset);
+    if (!start || !end || start.group !== end.group) return;
+    let text;
+    if (start.group) {
+      text = [...start.group].map(record => record.original).join('');
+    } else {
+      const parts = passage(range.startContainer);
+      if (!parts.includes(range.endContainer)) return;
+      text = '';
+      for (const part of parts) {
+        if (part === range.startContainer) start.offset += text.length;
+        if (part === range.endContainer) end.offset += text.length;
+        text += part.data;
+      }
+    }
+    if (end.offset <= start.offset || end.offset - start.offset > 66 ||
+        text.slice(start.offset, end.offset) !== range.toString()) return;
+    const hint = start.parent.closest('[lang]')?.lang?.toLowerCase().split(/[-_]/)[0];
+    const from = Math.max(0, start.offset - 256);
+    const item = HN.selection(text.slice(from, end.offset + 256), start.offset - from, end.offset - from,
+      hint, state.prefs.source, state.index);
+    return item && { ...item, known: state.scores.get(item.id) === 100 };
   }
 
   chrome.runtime.onMessage.addListener((message, _sender, reply) => {

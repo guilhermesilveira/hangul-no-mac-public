@@ -64,7 +64,7 @@ async function change(message, trustedPage) {
 
   if (message.type === 'add') {
     const item = customEntry(message.item);
-    if (!item) throw new Error('Use uma palavra em português ou inglês e a tradução em hangul.');
+    if (!item) throw new Error('Use até seis palavras em português ou inglês e a tradução em hangul.');
     const custom = (await getCustom()).filter(entry => entry.id !== item.id);
     custom.push(item);
     await storage.set({ custom, [HN.scoreKey(item.id)]: message.learned ? 100 : 0 });

@@ -36,16 +36,14 @@ async function selectionShortcut() {
   $('selected-ko').textContent = item.ko || '';
   $('selected-lang').textContent = item.lang === 'en' ? 'Seleção em inglês' : 'Seleção em português';
   const button = $('save-selection');
-  button.textContent = !item.id ? 'Adicionar ao vocabulário' : item.known ? 'Aprendida' : 'Já sei esta palavra';
+  button.textContent = !item.id ? 'Adicionar ao vocabulário' : item.known ? 'Aprendida' :
+    /\s/.test(item.word) ? 'Já sei esta expressão' : 'Já sei esta palavra';
   button.disabled = item.known;
-  button.onclick = async () => {
-    if (item.id) {
-      await save({ type: 'score', ids: [item.id], action: 'learn' });
-    } else {
-      // Do not put the word in a URL, browser history or temporary storage.
-      await chrome.tabs.create({ url: chrome.runtime.getURL('library.html#selecionada'), openerTabId: tab.id });
-    }
-  };
+  // Do not put the selection in a URL, browser history or temporary storage.
+  const edit = () => chrome.tabs.create({ url: chrome.runtime.getURL('library.html#selecionada'), openerTabId: tab.id });
+  $('edit-selection').hidden = !item.id;
+  $('edit-selection').onclick = edit;
+  button.onclick = item.id ? () => save({ type: 'score', ids: [item.id], action: 'learn' }) : edit;
 }
 
 async function refresh() {

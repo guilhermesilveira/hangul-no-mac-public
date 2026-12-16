@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Hangul na Web",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Aprenda coreano enquanto lê. As palavras que você já conhece aparecem em hangul com uma pequena dose de vocabulário novo.",
   "minimum_chrome_version": "114",
   "incognito": "not_allowed",

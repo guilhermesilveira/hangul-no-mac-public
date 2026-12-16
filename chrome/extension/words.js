@@ -753,7 +753,13 @@ cartão cartões|card+|카드
 conta+|account+|계좌
 fatura+|invoice+|청구서
 pedido+|order+|주문
+envio+|shipment+ dispatch dispatches|발송
+pacote+ encomenda+|package+ parcel+|소포
 entrega+|delivery deliveries|배송
+submissão submissões|submission+|제출
+formulário+||양식
+ajuda+||도움
+espera+||대기
 oferta+|offer+|제안
 estoque+|inventory|재고
 produção produções|production|생산
@@ -1089,7 +1095,7 @@ mostrar mostro mostra mostram mostrou mostrando|show shows showed shown|보여 �
 querer quero quer queremos querem|want wants wanted|원하다
 gostar gosta gostam gostou||좋아하다
 amar amo amam amou|loves loved loving|사랑하다
-ajudar ajudo ajuda ajudam ajudou ajudando|help helps helped helping|돕다
+ajudar ajudo ajudam ajudou ajudando|help helps helped helping|돕다
 sorrir sorri sorrindo|smiled smiling|미소 짓다
 rir riu rindo|laugh laughs laughed laughing|웃다
 chorar chorou chorando|cry cries cried crying|울다
@@ -1125,14 +1131,14 @@ subir sobe sobem subiu subindo|climb climbs climbed climbing|올라가다
 descer desço desce descem desceu descendo|descend descends descended|내려가다
 atravessar atravessa atravessou|cross crosses crossed crossing|건너다
 sentar sentou sentado+ sentada+|sit sits sat sitting|앉다
-esperar espero espera esperam esperou esperando|wait waits waited waiting|기다리다
+esperar espero esperam esperou esperando|wait waits waited waiting|기다리다
 visitar visito visitam visitou visitando|visited visiting|방문하다
 comprar compro compram comprou comprando|buy buys bought buying|사다
 vender vende vendem vendeu vendendo|sell sells sold selling|팔다
 pagar pagam pagou pagando|pay pays paid paying|지불하다
 pedir peço pede pedem pediu pedindo||요청하다
 receber recebo recebe recebem recebeu recebendo|receive receives received receiving|받다
-enviar envio envia enviam enviou enviando|send sends sent sending|보내다
+enviar envia enviam enviei enviou enviamos enviaram enviarei enviando|send sends sent sending|보내다
 trazer trago traz trazem trouxe trazendo|bring brings brought bringing|가져오다
 levar levo leva levam levou levando||가져가다
 pegar pego pega pegam pegou pegando|grab grabs grabbed|잡다
@@ -1178,4 +1184,108 @@ participar participa participam participou|participate participates participated
 ganhar ganhou ganhando|win wins won winning|이기다
 perder perde perdem perdeu perdendo|lose loses lost losing|잃다
 proteger protege protegem|protect protects protected|보호하다
+`;
+
+// Multiword entries use / between aliases. A label is one learning unit.
+// Keep the first Portuguese spelling stable across upgrades and backups.
+const HANGUL_EXPRESSIONS = `
+# Shipping, messages and submissions
+data de envio/data do envio/data de expedição/data de postagem|shipping date/ship date/shipment date/dispatch date/date of shipment/date of dispatch|발송일
+data prevista de envio/data prevista para envio/data prevista para o envio/data de envio prevista/previsão de envio/data estimada de envio|estimated shipping date/estimated ship date/expected shipping date/scheduled shipping date|발송 예정일
+data e hora de envio/data e hora do envio|dispatch date and time|발송 일시
+hora de envio/horário de envio/hora do envio|dispatch time|발송 시각
+data de entrega/data da entrega|delivery date/date of delivery|배송일
+data prevista de entrega/data prevista para entrega/data prevista para a entrega/data de entrega prevista/previsão de entrega/data estimada de entrega/estimativa de entrega|estimated delivery date/expected delivery date/scheduled delivery date|배송 예정일
+data de recebimento/data do recebimento|date of receipt|수령일
+data do pedido/data de pedido|order date|주문일
+data da compra/data de compra|purchase date/date of purchase|구매일
+data de submissão|submission date/date of submission/date submitted|제출일
+data de envio da mensagem|sent date/date sent|보낸 날짜
+data de transmissão|transmission date|전송일
+prazo de envio/prazo para envio|shipping deadline/dispatch deadline|발송 기한
+prazo de submissão/prazo para submissão|submission deadline|제출 기한
+prazo de entrega/tempo de entrega|delivery time/shipping time|배송 기간
+endereço de entrega/endereço de envio/endereço para entrega/endereço para envio|delivery address/shipping address|배송지
+endereço de cobrança/endereço de faturamento|billing address|청구지 주소
+frete grátis/envio grátis/envio gratuito/entrega grátis/entrega gratuita|free shipping/free delivery|무료 배송
+custo de envio/custos de envio/taxa de envio/taxa de entrega/valor do frete/custo do frete/despesas de envio|shipping fee/shipping cost/shipping costs/shipping charges/delivery fee|배송비
+forma de envio/método de envio/método de entrega/forma de entrega/tipo de envio/opções de envio|shipping method/delivery method/shipping options|배송 방법
+status do envio/status da entrega/status de envio|shipping status/delivery status/shipment status|배송 상태
+rastreamento do pedido/rastrear pedido|order tracking|배송 조회
+número do pedido/número de pedido|order number/order id|주문 번호
+status do pedido/situação do pedido|order status|주문 상태
+detalhes do pedido/dados do pedido|order details|주문 상세 정보
+código de rastreamento/número de rastreamento/código de rastreio/número de rastreio|tracking number/tracking code|운송장 번호
+histórico de pedidos/meus pedidos|order history/my orders|주문 내역
+envio de dados/transmissão de dados|data transmission/data transfer|데이터 전송
+envio de formulário/envio do formulário|form submission|양식 제출
+envio de documentos/envio dos documentos|document submission|서류 제출
+caixa de entrada|inbox|받은편지함
+caixa de saída|outbox|보낼편지함
+mensagens enviadas/itens enviados/emails enviados|sent messages/sent items/sent mail|보낸편지함
+endereço de email|email address|이메일 주소
+# Payments, accounts and forms
+data de pagamento/data do pagamento|payment date/date of payment|결제일
+data de vencimento/data do vencimento|due date|만기일
+prazo de pagamento|payment due date|납부 기한
+forma de pagamento/método de pagamento/meio de pagamento/formas de pagamento|payment method/payment methods/method of payment|결제 수단
+status do pagamento/situação do pagamento|payment status|결제 상태
+valor total/total do pedido|total amount/order total|총액
+preço unitário|unit price|단가
+cartão de crédito/cartões de crédito|credit card/credit cards|신용카드
+cartão de débito/cartões de débito|debit card/debit cards|직불카드
+número do cartão|card number|카드 번호
+conta bancária/conta corrente|bank account/checking account|은행 계좌
+número da conta|account number|계좌 번호
+saldo da conta/saldo disponível|account balance/available balance|계좌 잔액
+taxa de juros/taxas de juros|interest rate/interest rates|금리
+taxa de câmbio|exchange rate|환율
+conta de usuário/conta do usuário/minha conta|user account/my account|계정
+configurações da conta/ajustes da conta|account settings|계정 설정
+nome de usuário/nome do usuário|user name/username|사용자 이름
+nome completo|full name|성명
+data de nascimento/data do nascimento|date of birth/birth date|생년월일
+número de telefone/número do telefone|phone number/telephone number|전화번호
+informações de contato/dados de contato|contact information/contact details|연락처
+dados pessoais/informações pessoais|personal data/personal information|개인정보
+termos de uso/termos de serviço|terms of use/terms of service|이용 약관
+política de privacidade|privacy policy|개인정보 처리방침
+# Common interfaces and reading
+banco de dados/bancos de dados/base de dados/bases de dados|database/databases|데이터베이스
+banco de praça/banco do parque/banco da praça|park bench|벤치
+tempo de espera|waiting time/wait time|대기 시간
+lista de espera|waiting list|대기자 명단
+central de ajuda/centro de ajuda|help center/help centre|고객센터
+perguntas frequentes|frequently asked questions|자주 묻는 질문
+página inicial|home page/homepage|홈페이지
+resultados da pesquisa/resultados de pesquisa/resultados da busca|search results|검색 결과
+barra de pesquisa/barra de busca|search bar|검색창
+tela inicial|home screen|홈 화면
+mensagem de erro|error message|오류 메시지
+código de erro|error code|오류 코드
+código de verificação/código de confirmação|verification code/confirmation code|인증 코드
+data de publicação/data da publicação|publication date/date published|게시일
+data de criação/data da criação|creation date/date created|생성일
+data de atualização/data da atualização/última atualização|last updated/update date|최종 업데이트
+data de início/data inicial|start date|시작일
+data de término/data final|end date|종료일
+sala de aula|classroom/classrooms|교실
+sala de estar|living room/living rooms|거실
+fim de semana/finais de semana|weekend/weekends|주말
+café da manhã|breakfast|아침 식사
+previsão do tempo|weather forecast|일기 예보
+estação de trem|train station|기차역
+estação de metrô|subway station/metro station|지하철역
+passagem de avião/passagem aérea|plane ticket/flight ticket|항공권
+ponto de ônibus|bus stop|버스 정류장
+cartão de embarque|boarding pass|탑승권
+inteligência artificial|artificial intelligence|인공 지능
+rede social/redes sociais|social network/social networks|소셜 네트워크
+idioma original/língua original|original language/source language|원어
+língua materna/idioma materno|native language/mother tongue|모국어
+hora de dormir|bedtime|취침 시간
+pedido de desculpas||사과
+pedido de ajuda|request for help|도움 요청
+por favor|please|부탁합니다
+obrigado pela ajuda/obrigada pela ajuda|thanks for your help|도와주셔서 감사합니다
 `;

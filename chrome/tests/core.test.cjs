@@ -33,8 +33,13 @@ test('Every alias resolves unambiguously and every Korean gloss is Hangul', t =>
     assert.match(row.ko, /^[가-힣]+(?: [가-힣]+){0,3}$/u);
     for (const lang of ['en', 'pt']) for (const token of row[lang]) {
       assert.equal(H.normalize(token), token);
-      assert.match(token, /^[\p{Script=Latin}\p{M}]+$/u);
+      assert.match(token, /^[\p{Script=Latin}\p{M}]+(?: [\p{Script=Latin}\p{M}]+){0,5}$/u);
       assert.equal(dict[lang].get(token).id, row.id, token);
+      if (token.includes(' ')) {
+        const result = analyze(token, lang);
+        assert.equal(result.size, 1, token);
+        assert.equal(result.hits[0]?.id, row.id, token);
+      }
     }
   }
 });
@@ -132,11 +137,113 @@ test('Personal entries override only the chosen source and validate both sides',
   const d = H.dictionary([record]);
   assert.equal(d.pt.get('casa').ko, '가정');
   assert.equal(d.en.get('house').ko, '집');
-  for (const source of ['<script>', 'meu nome', 'nome@example.org', 'abc1', '', 'café.casa', '__proto__'])
+  for (const source of ['<script>', 'um dois três quatro cinco seis sete', 'a', 'nome@example.org', 'abc1', '', 'café.casa', '__proto__'])
     assert.equal(H.personal('pt',source,'단어'), null);
   for (const ko of ['hello','집<script>', 'a집', '집 1', '']) assert.equal(H.personal('pt','casa',ko),null);
   assert.equal(H.personal('zz','casa','집'),null);
   assert.equal(H.settings({density: 5000}).density,100);
   assert.equal(H.settings({encounters: 2}).encounters,20);
   assert.equal(H.settings({paused:['site.com','site.com','https://site.com/private']}).paused.length,1);
+});
+
+test('A label, a noun and a verb have independent meanings and independent scores', () => {
+  const cases = [
+    ['Data de Envio:', 'data de envio', '발송일'], ['Data do envio', 'data de envio', '발송일'],
+    ['Envio', 'envio', '발송'], ['O envio do pedido', 'envio', '발송'], ['Envios', 'envio', '발송'],
+    ['Eu envio o pedido', 'enviar', '보내다'], ['Eu não envio', 'enviar', '보내다'],
+    ['Envio o formulário', 'enviar', '보내다'], ['enviei ontem', 'enviar', '보내다'],
+    ['Data de envio do formulário', 'data de submissão', '제출일'],
+    ['Prazo de envio do trabalho', 'prazo de submissão', '제출 기한'],
+    ['Data de envio do e-mail', 'data de envio da mensagem', '보낸 날짜'],
+    ['Data de envio dos dados', 'data de transmissão', '전송일'],
+    ['Data de entrega', 'data de entrega', '배송일'],
+    ['Forma de pagamento', 'forma de pagamento', '결제 수단'],
+    ['Banco de dados', 'banco de dados', '데이터베이스'],
+    ['Sentei no banco', 'banco de praça', '벤치'], ['Banco', 'banco', '은행'],
+    ['Ajuda', 'ajuda', '도움'], ['Ela me ajuda', 'ajudar', '돕다'],
+    ['Ele espera', 'esperar', '기다리다'], ['Lista de espera', 'lista de espera', '대기자 명단']
+  ];
+  for (const [phrase,id,ko] of cases) {
+    const hit = analyze(phrase).hits[0];
+    assert.equal(hit?.id, id, phrase);
+    assert.equal(hit.ko, ko, phrase);
+  }
+  const page = analyze('Data de envio. O envio. Eu envio. Enviar.');
+  assert.deepEqual(Array.from(page.hits, x=>x.id), ['data de envio','envio','enviar','enviar']);
+  const choose = id => [...new H.Planner(0).pick([page],new Map([[id,100]]))].map(x=>x.raw);
+  assert.deepEqual(choose('enviar'),['envio','Enviar']);
+  assert.deepEqual(choose('data de envio'),['Data de envio']);
+  assert.deepEqual(choose('envio'),['envio']);
+  assert.deepEqual(choose('data'),[]);
+});
+
+test('The longest expression is atomic, preserves source offsets and can override a wrong page language', () => {
+  const t = '📦 Data de\u00A0Envio prevista: 12/04.   DATA DE ENVIO';
+  const block = analyze(t, 'en');
+  assert.equal(block.size,2);
+  assert.deepEqual(Array.from(block.hits, h => h.ko),['발송 예정일','발송일']);
+  for (const h of block.hits) assert.equal(t.slice(h.start,h.start+h.raw.length),h.raw);
+  assert.equal(block.hits[0].raw, 'Data de\u00A0Envio prevista');
+  assert.equal(analyze('Data de envio','pt').hits[0].id, analyze('Shipping date','en').hits[0].id);
+  assert.deepEqual(list('Shipping date', 'pt'), ['발송일']);
+  assert.deepEqual(list('Data e hora de envio'), ['발송 일시']);
+  assert.deepEqual(list('Data prevista para a entrega'), ['배송 예정일']);
+  assert.deepEqual(list('Help', 'en'), ['도움']);
+  assert.deepEqual(list('Help me', 'en'), ['돕다']);
+  assert.deepEqual(list('Data de envio','es'), []);
+  assert.deepEqual(list('Shipping date', 'pt','pt'), []);
+  for (const s of ['data. de envio', 'data de, envio', 'data ! de envio', 'data 1 de envio',
+    'data de #foo envio','data de\n\nenvio','data de envio@example.org','data de envio.pdf']) {
+    assert(!list(s).includes('발송일'), s);
+  }
+  assert.equal(analyze('Formulário. Data de envio').hits.at(-1).ko,'발송일');
+  assert.equal(analyze('Data de envio e formulário').hits[0].ko,'발송일');
+  assert.equal(analyze('Data de envio do pedido. Eu envio um formulário.').hits[0].ko,'발송일');
+});
+
+test('The vocabulary examples resolve to the same meaning when encountered on a page', () => {
+  for (const entry of dict.entries.values()) {
+    if (!entry.example) continue;
+    assert(analyze(entry.example).hits.some(hit => hit.id === entry.id), entry.example);
+  }
+});
+
+test('An expression uses one teaching slot even when it has multiple words', () => {
+  const block = analyze('data de envio, '.repeat(12) + 'livro dia cidade rua carro árvore flor gato '.repeat(11));
+  const picked = [...new H.Planner(5).pick([block],new Map([['data de envio',100]]))];
+  assert.equal(block.size,100);
+  assert.equal(picked.length,17);
+  assert.equal(picked.filter(p=>p.ko==='발송일').length,12);
+  assert(!picked.some(p=>['envio','data','enviar'].includes(p.id)));
+});
+
+test('Personal expressions match the entire selection and leave components and other languages alone', () => {
+  const personal = H.personal('pt','  Data   DE\u00A0envio  ','발송 날짜');
+  assert.equal(personal.word,'data de envio');
+  const index = H.dictionary([personal, H.personal('pt','cor da parede','벽 색깔')]);
+  const read = (t, lang='pt') => H.analyze(t,lang,'auto',index).hits;
+  assert.equal(read('DATA de envio')[0].id,personal.id);
+  assert.equal(read('Data de envio')[0].ko,'발송 날짜');
+  assert.equal(read('Envio')[0].ko,'발송');
+  assert.equal(read('Eu envio')[0].ko,'보내다');
+  assert.equal(read('Shipping date','en')[0].ko,'발송일');
+  assert.equal(read('A cor da parede.')[0].ko,'벽 색깔');
+  assert.equal(read('A cor da parede.').length,1);
+  assert.equal(read('parede')[0].ko,'벽');
+});
+
+test('Selecting a component resolves the same meaning as the reader without exposing the rest of the text', () => {
+  function select(phrase, word, hint='pt') {
+    const i = phrase.indexOf(word);
+    return H.selection(phrase, i, i+word.length, hint, 'auto', dict);
+  }
+  assert.deepEqual({...select('Data de Envio: 12/04', 'Envio','en')},
+    {word:'Data de Envio', lang:'pt', id:'data de envio', ko:'발송일'});
+  assert.equal(select('Eu envio o pedido.', 'envio').ko, '보내다');
+  assert.equal(select('Data de envio do formulário', 'envio').ko,'제출일');
+  assert.equal(select('O envio do pedido', 'envio').ko,'발송');
+  assert.deepEqual({...select('Aqui tem cor da parede.', 'cor da parede')}, {word:'cor da parede',lang:'pt'});
+  assert.equal(select('meu@email.test', 'meu@email.test'), null);
+  assert.equal(select('um dois três quatro cinco seis sete','um dois três quatro cinco seis sete'), null);
+  assert.equal(select('Data de envio', 'envio','es'), null);
 });

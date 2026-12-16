@@ -48,6 +48,7 @@ function row(entry) {
     en.lang = 'en';
     source.append(en);
   } else if (entry.personal) source.append(make('small', entry.pt.length ? 'Português' : 'Inglês'));
+  if (entry.example) source.append(make('small', '“' + entry.example + '”', 'example'));
   const progress = make('div', '', 'progress');
   if (n === 100) progress.append(make('span', 'Aprendida', 'badge'));
   else if (n > 0) {
@@ -86,9 +87,16 @@ function showWords() {
   }
   const list = [...model.index.entries.values()].filter(item => {
     if (!filters[view](model.scores.get(item.id) || 0, item)) return false;
-    return !query || [item.ko, ...item.pt, ...item.en].some(form => fold(form).includes(query));
+    return !query || [item.ko, ...item.pt, ...item.en, item.example || ''].some(form => fold(form).includes(query));
   });
-  list.sort((a, b) => (view === 'progress' && model.scores.get(b.id) - model.scores.get(a.id)) ||
+  const rank = item => {
+    if (!query) return 0;
+    if ([item.ko, ...item.pt, ...item.en].some(value => fold(value) === query)) return 0;
+    if (item.example && fold(item.example).includes(query)) return item.example.split(' ').length <= 2 ? 1 : 2;
+    return 3;
+  };
+  list.sort((a, b) => rank(a) - rank(b) ||
+    (view === 'progress' && model.scores.get(b.id) - model.scores.get(a.id)) ||
     collator.compare(a.pt[0] || a.en[0], b.pt[0] || b.en[0]));
   page = Math.min(page, Math.max(0, Math.ceil(list.length / pageSize) - 1));
   const start = page * pageSize;
@@ -100,12 +108,12 @@ function showWords() {
   $('next').disabled = start + shown.length >= list.length;
   $('prev').parentElement.hidden = list.length <= pageSize;
   $('count').textContent = list.length ? (list.length > pageSize ? (start + 1) + '–' + (start + shown.length) + ' de ' : '') +
-    amount(list.length, 'palavra', 'palavras') : '';
+    amount(list.length, 'termo', 'termos') : '';
   if (!list.length) {
     const descriptions = {
       progress: ['Comece com uma leitura', 'As palavras que permanecerem 2 segundos na tela aparecem aqui com o progresso de cada uma.', 'Testar leitura'],
       learned: ['Sua primeira palavra', 'Deixe o mouse sobre uma palavra em coreano por meio segundo ou marque “Já sei” no dicionário.', 'Explorar dicionário'],
-      added: ['Traga seu próprio vocabulário', 'Adicione uma palavra em português ou inglês e a tradução que você prefere.', 'Adicionar palavra']
+      added: ['Traga seu próprio vocabulário', 'Selecione uma palavra ou expressão na página e abra a extensão, ou adicione a tradução aqui.', 'Adicionar ao vocabulário']
     };
     const [title, help, label] = query ? ['Nenhuma palavra encontrada', 'Tente outra grafia ou uma das formas em coreano.', 'Limpar busca'] : descriptions[view];
     $('empty-title').textContent = title;
@@ -158,7 +166,7 @@ async function load() {
   display();
 }
 
-const help = 'O Chrome pode baixar um pacote de idiomas. Somente a palavra digitada é usada no aparelho.';
+const help = 'O Chrome pode baixar um pacote de idiomas. A tradução usa o texto do campo Original no aparelho.';
 function stopSuggestion() {
   translation++;
   $('suggest').disabled = false;
@@ -177,7 +185,7 @@ async function suggest() {
   const value = $('word').value.trim();
   const lang = $('language').value;
   if (!HN.personal(lang, value, '예')) {
-    $('support').textContent = 'Digite uma palavra sem espaços no campo Original.';
+    $('support').textContent = 'Use de uma a seis palavras em português ou inglês, sem pontuação.';
     $('word').focus();
     return;
   }
@@ -186,10 +194,10 @@ async function suggest() {
   const status = text => { if (translation === id) $('support').textContent = text; };
   let translator;
   try {
-    const item = model.index[lang].get(HN.normalize(value));
-    if (item) {
+    const item = model.index[lang].get(HN.termKey(value));
+    if (item && !$('ko').value.trim()) {
       $('ko').value = item.ko;
-      status('Esta tradução já está no seu dicionário. Você pode personalizá-la.');
+      status('Tradução do dicionário. Clique de novo para consultar o Chrome sobre a expressão inteira.');
       return;
     }
     status('Preparando o tradutor do Chrome…');
@@ -222,12 +230,12 @@ $('add').onsubmit = async event => {
   event.preventDefault();
   const item = HN.personal($('language').value, $('word').value, $('ko').value);
   try {
-    if (!item) throw new Error('Use uma palavra de pelo menos duas letras e uma tradução curta em hangul.');
+    if (!item) throw new Error('Use de uma a seis palavras sem pontuação e uma tradução curta em hangul.');
     await HN.send({ type: 'add', item, learned: $('learned').checked });
     $('dialog').close();
     await load();
     selectView('added');
-    notify('Palavra salva neste navegador.');
+    notify('Tradução salva neste navegador.');
   } catch (error) {
     $('add-error').textContent = error.message;
     $('add-error').hidden = false;

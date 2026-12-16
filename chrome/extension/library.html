@@ -22,7 +22,7 @@
         <div><h1>Minhas palavras</h1><p id="summary" class="muted"></p></div>
         <button id="new" class="button">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M12 5v14"/></svg>
-          Adicionar palavra
+          Adicionar ao vocabulário
         </button>
       </div>
       <div class="toolbar spread">
@@ -92,18 +92,18 @@
   </main>
   <dialog id="dialog">
     <form id="add">
-      <div class="spread"><h2>Adicionar palavra</h2><button type="button" id="cancel" aria-label="Fechar">×</button></div>
-      <p class="muted">Você também pode selecionar uma palavra em uma página e abrir a extensão para trazê-la aqui.</p>
+      <div class="spread"><h2>Palavra ou expressão</h2><button type="button" id="cancel" aria-label="Fechar">×</button></div>
+      <p class="muted">Use até seis palavras. Uma tradução para “data de envio” vale só para a expressão inteira.</p>
       <div class="fields">
         <label>Idioma<select id="language"><option value="pt">Português</option><option value="en">Inglês</option></select></label>
-        <label>Original<input id="word" placeholder="Ex. girassol" autocomplete="off" maxlength="40" required></label>
+        <label>Original<input id="word" placeholder="Ex. data de envio" autocomplete="off" maxlength="64" required></label>
       </div>
-      <label>Coreano<input id="ko" lang="ko" placeholder="해바라기" autocomplete="off" maxlength="32" required></label>
+      <label>Coreano<input id="ko" lang="ko" placeholder="발송일" autocomplete="off" maxlength="32" required></label>
       <button type="button" class="link" id="suggest">Sugerir com o tradutor do Chrome</button>
-      <p class="small muted" id="support">O Chrome pode baixar um pacote de idiomas. Somente a palavra digitada é usada no aparelho.</p>
-      <label class="row check"><input type="checkbox" id="learned" checked>Já sei essa palavra. Mostrar sempre em coreano.</label>
+      <p class="small muted" id="support">O Chrome pode baixar um pacote de idiomas. A tradução usa o texto do campo Original no aparelho.</p>
+      <label class="row check"><input type="checkbox" id="learned" checked>Já sei. Mostrar sempre em coreano.</label>
       <p id="add-error" class="error" role="alert" hidden></p>
-      <button class="button" type="submit">Salvar palavra</button>
+      <button class="button" type="submit">Salvar tradução</button>
     </form>
   </dialog>
 </body>
