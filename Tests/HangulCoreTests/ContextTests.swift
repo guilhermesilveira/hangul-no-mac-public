@@ -1,14 +1,18 @@
 import CoreGraphics
-import HangulCore
+@testable import HangulCore
 import Testing
 
 /// Synthetic AX adapter. No real Mac window, TCC permission or app is involved.
 private final class Scene: ContextReading {
     enum Item: String {
-        case bar, menu, open, copy, rename, secret, blank, toolbar, back, icon, unknown, home, field
+        case bar, menu, open, copy, rename, secret, blank, toolbar, back, icon, unknown, home, field, window
     }
 
     var shown = true
+    var commands = Commands()
+    var windowContents: [Item] = [.toolbar, .field, .blank]
+    var windowAvailable = true
+    var toolbarContents: [Item] = [.back, .unknown, .home]
     var hidden = false
     var alien = false
     var slices: [Item] = []
@@ -16,6 +20,7 @@ private final class Scene: ContextReading {
     var exhausted: Bool { false }
 
     func owns(_ node: Item) -> Bool { !alien }
+    func focusedWindow() -> Item? { windowAvailable ? .window : nil }
     func same(_ a: Item, _ b: Item) -> Bool { a == b }
     func shownMenu(_ node: Item) -> Item? { shown && node == .bar ? .menu : nil }
 
@@ -28,9 +33,9 @@ private final class Scene: ContextReading {
         case 3: return hidden ? .blank : .rename
         case 4: return .secret
         case 5: return .blank
-        case 6: return .icon
-        case 7: return .unknown
-        case 8: return .home
+        case 6: return hidden ? .blank : .icon
+        case 7: return hidden ? .blank : .unknown
+        case 8: return hidden ? .blank : .home
         case 9: return .field
         case 10: return .toolbar
         default: return nil
@@ -44,6 +49,7 @@ private final class Scene: ContextReading {
         case .open, .copy, .rename, .secret: return .menuItem
         case .blank, .field: return .other
         case .toolbar: return .toolbar
+        case .window: return .window
         case .back, .unknown, .home: return .button
         case .icon: return .image
         }
@@ -83,7 +89,8 @@ private final class Scene: ContextReading {
         switch element {
         case .bar: return [.menu]
         case .menu: return [.open, .copy, .rename, .secret]
-        case .toolbar: return [.back, .unknown, .home]
+        case .toolbar: return toolbarContents
+        case .window: return windowContents
         default:
             Issue.record("Tried to expand an unrelated node")
             return []
@@ -97,7 +104,7 @@ private final class Scene: ContextReading {
 
     func run(_ event: Interaction<Item>, menusOnly: Bool = false, extra: Bool = true,
              prior: Neighbor<Item>? = nil) -> Resolution<Item> {
-        let probe = Probe(self, menusOnly: menusOnly)
+        let probe = Probe(self, menusOnly: menusOnly, commands: commands)
         var rng = SystemRandomNumberGenerator()
         return probe.examine(event, screen: CGRect(x: 0, y: 0, width: 800, height: 600),
                              includeExtra: extra, existing: prior, previous: prior?.target.id,
@@ -165,4 +172,61 @@ private final class Scene: ContextReading {
     #expect(scene.slices.isEmpty && scene.queried.isEmpty)
     let single = scene.run(.click(CGPoint(x: 35, y: 160)), extra: false)
     #expect(single.primary != nil && single.extra == nil && scene.slices.isEmpty)
+}
+
+@Test func windowSamplingOnlyLooksAtOneShallowGroupAndChecksVisibility() throws {
+    let scene = Scene()
+    let first = scene.run(.sample)
+    let chosen = try #require(first.extra)
+    #expect(first.primary == nil && chosen.group == .toolbar)
+    #expect(scene.slices == [.window, .toolbar])
+    #expect(!scene.queried.contains(.field) && !scene.queried.contains(.window))
+    let next = try #require(scene.run(.sample, prior: chosen).extra)
+    #expect(next.target.id != chosen.target.id)
+    scene.hidden = true
+    #expect(scene.run(.sample).extra == nil)
+    scene.slices.removeAll()
+    scene.queried.removeAll()
+    scene.hidden = false
+    #expect(scene.run(.sample, menusOnly: true).extra == nil)
+    scene.alien = true
+    #expect(scene.run(.sample).extra == nil)
+    scene.alien = false
+    scene.windowAvailable = false
+    #expect(scene.run(.sample).extra == nil)
+    #expect(scene.slices.isEmpty && scene.queried.isEmpty)
+}
+
+@Test func newlyPackagedButtonIsDiscoveredByTimerPointerClickAndNeighbor() throws {
+    let scene = Scene()
+    scene.toolbarContents = [.unknown, .field, .blank]
+    let point = CGPoint(x: 35, y: 185)
+    #expect(scene.run(.sample).extra == nil)
+    #expect(scene.run(.hover(point)).primary == nil)
+    var pack = LanguagePack()
+    pack.add("Botão customizado", language: .pt, korean: "맞춤 버튼", key: "custom", kind: .control)
+    scene.commands = Commands(application: pack)
+    let fresh = try #require(scene.run(.sample).extra)
+    #expect(fresh.target.role == .button && fresh.target.match.word.korean == "맞춤 버튼")
+    #expect(scene.run(.hover(point)).primary == fresh.target)
+    #expect(scene.run(.click(point)).primary == fresh.target)
+    #expect(scene.run(.hover(CGPoint(x: 35, y: 160))).extra?.target == fresh.target)
+    #expect(scene.run(.sample, prior: fresh).extra == nil)
+    scene.windowContents = [.unknown]
+    #expect(scene.run(.sample).extra?.group == .window)
+}
+
+@Test func passiveDiscoveryDoesNotRepeatWhileIdleOrCompeteWithThePointer() {
+    var schedule = Discovery()
+    let empty = schedule.take(at: 5, busy: false)
+    #expect(!empty)
+    schedule.activity(at: 10)
+    let moving = schedule.take(at: 10.1, busy: false)
+    let menuOpen = schedule.take(at: 16, busy: true)
+    let ready = schedule.take(at: 24, busy: false)
+    let unattended = schedule.take(at: 10_000, busy: false)
+    #expect(!moving && !menuOpen && ready && !unattended)
+    schedule.activity(at: 10_001)
+    let again = schedule.take(at: 10_003, busy: false)
+    #expect(again)
 }

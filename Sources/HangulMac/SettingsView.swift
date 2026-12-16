@@ -89,14 +89,28 @@ struct SettingsView: View {
                                 .background(sea, in: RoundedRectangle(cornerRadius: 7))
                         }
                     }.font(.body)
-                    Text("Abra o menu Arquivo ou File. Pare sobre um comando conhecido pelo app. A etiqueta azul acompanha você e a verde sugere outra palavra do mesmo grupo.")
+                    Text("Pare sobre um botão ou abra o menu Arquivo. A etiqueta azul acompanha você. A verde sugere outro comando visível.")
+                    Text("O Hangul procura a tradução do próprio app e usa os recursos do macOS e o vocabulário básico como apoio.")
                     Text("Após quatro encontros, o coreano ganha destaque. Pare sobre ele por mais um segundo para rever o original.")
                 }.frame(maxWidth: .infinity, alignment: .leading)
                     .padding(16).background(.quaternary.opacity(0.55), in: RoundedRectangle(cornerRadius: 14))
                 option("Apenas menus", detail: "Desative para incluir botões, abas e controles de barras de ferramentas.", binding: $preferences.menusOnly)
+                option("Descobrir na janela ativa", detail: "A cada 8 segundos, se houve atividade, procura um controle visível para sugerir. A pausa e o modo Apenas menus suspendem a busca.", binding: $preferences.discovery)
+                    .disabled(preferences.menusOnly)
                 option("Uma palavra extra", detail: "Sorteia outro comando visível ao lado do que você está usando.", binding: $preferences.extra)
                 option("Coreano sobre o texto conhecido", detail: "Em menus, cobre o título quando há espaço. Desative para usar sempre uma etiqueta ao lado.", binding: $preferences.inline)
                 Text("Feche a janela e procure 한 na barra de menus para pausar ou ajustar o app.").font(.callout).foregroundStyle(.secondary)
+                if let pack = preferences.lastPack {
+                    Divider()
+                    Label("Recursos de idioma", systemImage: "character.book.closed").font(.headline)
+                    Text("\(pack.labels) rótulos candidatos no último app · \(pack.system) no macOS\(pack.truncated ? " · leitura parcial" : "")")
+                        .font(.callout).monospacedDigit()
+                    if let word = preferences.last, let origin = preferences.lastOrigin {
+                        Text("\(word.original) → \(word.korean) · \(origin.label)").font(.callout)
+                    }
+                    Text("Só entram no progresso as etiquetas que você teve tempo de ver. Se um rótulo do pacote vier sem coreano, o macOS 26 ou posterior pode traduzi-lo com os idiomas já instalados.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
                 if let last = preferences.lastProbe {
                     Divider()
                     Label("Última consulta de Acessibilidade", systemImage: "speedometer").font(.headline)
@@ -138,11 +152,14 @@ struct SettingsView: View {
     }
 
     private var filteredWords: [Word] {
-        Lexicon.standard.words.filter { word in
+        (Array(preferences.session.values) + Lexicon.standard.words).filter { word in
             (!ui.learnedOnly || preferences.book.score(word.id) > 0) &&
             (ui.search.isEmpty || word.korean.contains(ui.search) ||
                 word.labels.contains(where: { $0.localizedCaseInsensitiveContains(ui.search) }))
-        }.sorted { $0.portuguese.localizedStandardCompare($1.portuguese) == .orderedAscending }
+        }.sorted {
+            if $0.isDiscovered != $1.isDiscovered { return $0.isDiscovered }
+            return $0.original.localizedStandardCompare($1.original) == .orderedAscending
+        }
     }
 
     private var wordsView: some View {
@@ -153,15 +170,18 @@ struct SettingsView: View {
                 Toggle("Só as que já vi", isOn: $ui.learnedOnly)
             }
             let words = filteredWords
+            Text("As descobertas desta sessão aparecem primeiro. Ao encerrar, o progresso fica salvo e os rótulos voltam à lista quando reaparecem nos apps.")
+                .font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
             List(words) { word in
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(word.portuguese).fontWeight(.medium)
-                        Text(word.english).foregroundStyle(.secondary).font(.caption)
+                        Text(word.original).fontWeight(.medium)
+                        Text(word.isDiscovered ? "Descoberta" : word.english)
+                            .foregroundStyle(.secondary).font(.caption)
                     }.frame(maxWidth: .infinity, alignment: .leading)
                     Text(word.korean).font(.system(size: 15, weight: .medium))
                         .frame(maxWidth: .infinity, alignment: .leading)
-                    Picker("Estágio de \(word.portuguese)", selection: Binding(
+                    Picker("Estágio de \(word.original)", selection: Binding(
                         get: { preferences.book.stage(word.id).rawValue },
                         set: { raw in
                             if let stage = Stage(rawValue: raw) { preferences.onMove?(word.id, stage) }
@@ -174,10 +194,22 @@ struct SettingsView: View {
                 }.padding(.vertical, 5)
             }.listStyle(.inset(alternatesRowBackgrounds: true))
             HStack {
-                Text("\(words.count) de \(Lexicon.standard.words.count) comandos").foregroundStyle(.secondary)
+                Text("\(words.count) na lista · \(preferences.book.discoveryCount) descobertas com progresso")
+                    .foregroundStyle(.secondary)
                 Spacer()
                 Button("Recomeçar tudo…") { ui.reset = true }
             }
         }.padding(20)
+    }
+}
+
+private extension Origin {
+    var label: String {
+        switch self {
+        case .application: return "Pacote do app"
+        case .system: return "Pacote do macOS"
+        case .common: return "Vocabulário básico"
+        case .onDevice: return "Tradução no Mac"
+        }
     }
 }

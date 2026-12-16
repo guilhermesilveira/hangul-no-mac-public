@@ -6,6 +6,7 @@ public enum Role: String, Sendable {
     case button = "AXButton", checkbox = "AXCheckBox", radio = "AXRadioButton"
     case popup = "AXPopUpButton", menuButton = "AXMenuButton", tab = "AXTab", toggle = "AXSwitch"
     case toolbar = "AXToolbar", group = "AXGroup", radioGroup = "AXRadioGroup", tabGroup = "AXTabGroup"
+    case window = "AXWindow", sheet = "AXSheet", splitGroup = "AXSplitGroup"
     case image = "AXImage", staticText = "AXStaticText"
     case other
 
@@ -13,7 +14,7 @@ public enum Role: String, Sendable {
 
     public var isGroup: Bool {
         switch self {
-        case .toolbar, .group, .radioGroup, .tabGroup: return true
+        case .toolbar, .group, .radioGroup, .tabGroup, .sheet, .splitGroup: return true
         default: return false
         }
     }
@@ -30,12 +31,15 @@ public enum Role: String, Sendable {
 public struct Attributes {
     public let title: String?
     public let description: String?
+    public let identifier: String?
     public let frame: CGRect
     public let enabled: Bool
 
-    public init(title: String?, description: String?, frame: CGRect, enabled: Bool) {
+    public init(title: String?, description: String?, frame: CGRect, enabled: Bool,
+                identifier: String? = nil) {
         self.title = title
         self.description = description
+        self.identifier = identifier
         self.frame = frame
         self.enabled = enabled
     }
@@ -50,14 +54,15 @@ public struct Target: Equatable, Sendable {
     public let hasExactTitle: Bool
     public var id: Int { match.word.id }
 
-    public init?(role: Role, attributes: Attributes) {
+    public init?(role: Role, attributes: Attributes, commands: Commands = Commands()) {
         let box = attributes.frame
         guard role.isControl, attributes.enabled, box.origin.x.isFinite, box.origin.y.isFinite,
               (8...1200).contains(box.width), (8...140).contains(box.height) else { return nil }
         let title = attributes.title ?? ""
         let fromTitle = !title.isEmpty
         // A custom title cannot be rescued by a generic AXDescription.
-        guard let result = Lexicon.standard.lookup(fromTitle ? title : attributes.description ?? "")
+        guard let result = commands.lookup(fromTitle ? title : attributes.description ?? "",
+                                           role: role, identifier: attributes.identifier)
         else { return nil }
         self.match = result
         self.frame = box
@@ -86,16 +91,18 @@ public struct Probe<Reader: AccessReading> {
     public typealias Node = Reader.Element
     let reader: Reader
     let menusOnly: Bool
+    let commands: Commands
 
-    public init(_ reader: Reader, menusOnly: Bool) {
+    public init(_ reader: Reader, menusOnly: Bool, commands: Commands = Commands()) {
         self.reader = reader
         self.menusOnly = menusOnly
+        self.commands = commands
     }
 
     public func target(_ node: Node, role: Role) -> Target? {
         guard role.isControl, !menusOnly || role.isMenuControl,
               let attributes = reader.attributes(node, role: role) else { return nil }
-        return Target(role: role, attributes: attributes)
+        return Target(role: role, attributes: attributes, commands: commands)
     }
 
     /// A button may hit-test as its icon or label. Only its immediate parent

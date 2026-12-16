@@ -8,19 +8,49 @@ public struct ProgressBook: Sendable {
     // 0...4 exposures in the low bits. One extra bit records a recent hint.
     private static let hint: UInt8 = 8
     private var bytes: [UInt8]
+    // One 64-bit expression ID and one score per discovery, independent of
+    // how often it appears. Store neither app identities nor observed text.
+    private var offsets: [Int: Int] = [:]
+    public private(set) var discovered = Data()
+    public var discoveryCount: Int { offsets.count }
 
-    public init(saved: Data? = nil) {
+    public init(saved: Data? = nil, discovered: Data? = nil) {
         let count = Lexicon.standard.words.count
         bytes = [UInt8](repeating: 0, count: count)
-        guard let saved else { return }
-        for (i, byte) in saved.prefix(count).enumerated() {
-            if byte <= 4 || byte == (4 | Self.hint) { bytes[i] = byte }
+        for (i, byte) in (saved ?? Data()).prefix(count).enumerated() where Self.valid(byte) {
+            bytes[i] = byte
+        }
+        guard let discovered, discovered.count.isMultiple(of: 9) else { return }
+        for start in stride(from: discovered.startIndex, to: discovered.endIndex, by: 9) {
+            let raw = discovered[start..<(start + 8)].reduce(UInt64(0)) { ($0 << 8) | UInt64($1) }
+            let value = discovered[start + 8]
+            guard let id = Int(exactly: raw), id >= Word.dynamicStart, Self.valid(value) else { continue }
+            put(value, for: id)
         }
     }
 
+    private static func valid(_ byte: UInt8) -> Bool { byte <= 4 || byte == (4 | hint) }
+
     public var data: Data { Data(bytes) }
 
-    public func score(_ id: Int) -> Int { Int(bytes[id] & 7) }
+    private func value(_ id: Int) -> UInt8 {
+        if bytes.indices.contains(id) { return bytes[id] }
+        return offsets[id].map { discovered[$0] } ?? 0
+    }
+
+    private mutating func put(_ value: UInt8, for id: Int) {
+        if bytes.indices.contains(id) {
+            bytes[id] = value
+        } else if let offset = offsets[id] {
+            if discovered[offset] != value { discovered[offset] = value }
+        } else if id >= Word.dynamicStart, value > 0 {
+            withUnsafeBytes(of: UInt64(id).bigEndian) { discovered.append(contentsOf: $0) }
+            offsets[id] = discovered.count
+            discovered.append(value)
+        }
+    }
+
+    public func score(_ id: Int) -> Int { Int(value(id) & 7) }
 
     public func stage(_ id: Int) -> Stage {
         switch score(id) {
@@ -33,14 +63,14 @@ public struct ProgressBook: Sendable {
     public mutating func record(_ id: Int, revealed: Bool) {
         if revealed && stage(id) == .korean {
             // A single request is free. Two consecutive ones restore support.
-            bytes[id] = (bytes[id] & Self.hint == 0) ? (4 | Self.hint) : 2
+            put((value(id) & Self.hint == 0) ? (4 | Self.hint) : 2, for: id)
         } else {
-            bytes[id] = UInt8(min(score(id) + 1, 4))
+            put(UInt8(min(score(id) + 1, 4)), for: id)
         }
     }
 
     public mutating func move(_ id: Int, to stage: Stage) {
-        bytes[id] = UInt8(stage.rawValue * 2)
+        put(UInt8(stage.rawValue * 2), for: id)
     }
 }
 

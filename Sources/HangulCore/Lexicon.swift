@@ -1,4 +1,5 @@
 import Foundation
+import CryptoKit
 
 public struct Word: Equatable, Sendable, Identifiable {
     public let id: Int
@@ -6,12 +7,52 @@ public struct Word: Equatable, Sendable, Identifiable {
     public let english: String
     public let korean: String
     public let labels: [String]
+
+    // A newly encountered Korean expression has the same ID in every app
+    // and in either source language. Reserve the low range for v1 offsets.
+    static func localized(_ label: String, language: SourceLanguage, korean: String) -> Word {
+        if let known = Lexicon.standard.lookup(label)?.word, known.korean == korean { return known }
+        let digest = SHA256.hash(data: Data(korean.precomposedStringWithCanonicalMapping.utf8))
+        let bits = digest.prefix(8).reduce(UInt64(0)) { ($0 << 8) | UInt64($1) }
+        let id = Int(bits & 0x3fff_ffff_ffff_ffff) | dynamicStart
+        return Word(id: id, portuguese: language == .pt ? label : "",
+                    english: language == .en ? label : "", korean: korean, labels: [label])
+    }
+
+    static let dynamicStart = 1 << 62
+    public var isDiscovered: Bool { id >= Self.dynamicStart }
+    public var original: String { portuguese.isEmpty ? english : portuguese }
+}
+
+public enum Origin: Sendable {
+    case application, system, common, onDevice
 }
 
 public struct Match: Equatable, Sendable {
     public let word: Word
-    // Only a string from our vocabulary ever leaves the lookup.
     public let label: String
+    public let origin: Origin
+
+    init(word: Word, label: String, origin: Origin = .common) {
+        self.word = word
+        self.label = label
+        self.origin = origin
+    }
+
+    // Keep the original wording of consequential actions and automatic
+    // translations visible, even after the Korean expression is familiar.
+    private static let preserve: Set<Substring> = [
+        "apagar", "excluir", "destruir", "esvaziar", "remover", "pagar", "comprar",
+        "enviar", "publicar", "autorizar", "permitir", "aplicar", "instalar", "substituir",
+        "delete", "erase", "destroy", "empty", "remove", "pay", "buy", "purchase",
+        "send", "publish", "authorize", "allow", "apply", "install", "replace"
+    ]
+
+    var mayCoverOriginal: Bool {
+        guard origin != .onDevice, let first = label.lowercased().split(separator: " ").first
+        else { return false }
+        return !Self.preserve.contains(first)
+    }
 }
 
 public struct Lexicon: Sendable {
@@ -49,7 +90,7 @@ public struct Lexicon: Sendable {
 
     // Reject user input, interpolated filenames, menu actions with a selection,
     // long labels and multiline content. Never split phrases into loose words.
-    private static func key(_ raw: String) -> String? {
+    static func key(_ raw: String) -> String? {
         guard raw.utf8.prefix(129).count <= 128,
               !raw.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) })
         else { return nil }

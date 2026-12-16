@@ -71,6 +71,7 @@ final class AXBridge {
     func send(_ inspect: Inspection) {
         guard inspect.pid == pid else { return }
         if working {
+            if inspect.trigger.isSample { return }
             if !inspect.trigger.isHover || pending?.trigger.isHover != false { pending = inspect }
             return
         }
@@ -84,7 +85,7 @@ final class AXBridge {
                 let followup = self.pending
                 self.pending = nil
                 if ticket == self.generation, inspect.pid == self.pid,
-                   !(inspect.trigger.isHover && followup != nil) {
+                   !((inspect.trigger.isHover || inspect.trigger.isSample) && followup != nil) {
                     self.onResult?(inspect, result)
                 }
                 if let followup { self.send(followup) }

@@ -94,7 +94,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         add("Coreano sobre o texto conhecido", #selector(toggleInline), checked: preferences.inline)
         if let last = preferences.last {
             menu.addItem(.separator())
-            add("\(last.portuguese)   ·   \(last.korean)", nil)
+            add("\(last.original)   ·   \(last.korean)", nil)
             add("Quero mais ajuda com esta palavra", #selector(easier))
         }
         menu.addItem(.separator())

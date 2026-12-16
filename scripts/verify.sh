@@ -17,8 +17,15 @@ min="$(plutil -extract LSMinimumSystemVersion raw "$plist")"
 for arch in arm64 x86_64; do
     lipo "$exe" -verify_arch "$arch"
     test "$(otool -arch "$arch" -l "$exe" | awk '/minos /{print $2}')" = "$min"
-    if otool -arch "$arch" -l "$exe" | grep -E 'path /(Users|private|var|opt)/'; then
+    otool -arch "$arch" -l "$exe" > "$work/commands"
+    if grep -E 'path /(Users|private|var|opt)/' "$work/commands"; then
         echo "Caminho de desenvolvimento no pacote ($arch)" >&2
+        exit 1
+    fi
+    # The Translation framework is absent on the oldest supported Macs.
+    if ! awk '/^ *cmd LC_/ { command=$2 }
+        /name .*\/Translation\.framework\// { if (command != "LC_LOAD_WEAK_DYLIB") exit 1 }' "$work/commands"; then
+        echo "Vínculo obrigatório com Translation em $arch" >&2
         exit 1
     fi
     otool -arch "$arch" -L "$exe" > "$work/libraries"
@@ -28,6 +35,7 @@ for arch in arm64 x86_64; do
     fi
     nm -arch "$arch" -u "$exe" > "$work/imports"
     grep -q 'AXUIElementCopyElementAtPosition' "$work/imports"
+    grep -q 'AXUIElementCopyAttributeValues' "$work/imports"
     grep -q 'AXObserverAddNotification' "$work/imports"
     if grep -E 'CGWindowListCreateImage|CGDisplayCreateImage|CGRequestScreenCaptureAccess|CGEventTapCreate|AXUIElementSetAttributeValue|AXUIElementPerformAction' "$work/imports" ||
        grep -E 'ScreenCaptureKit|Vision.framework|AVFoundation.framework' "$work/libraries"; then

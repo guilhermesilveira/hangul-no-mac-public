@@ -5,6 +5,8 @@ import HangulCore
 final class Preferences: ObservableObject {
     private enum Key {
         static let progress = "words-v1"
+        static let discovered = "discovered-scores-v2"
+        static let discovery = "window-sampling"
         static let menus = "menus-only"
         static let extra = "one-more"
         static let inline = "inline-when-ready"
@@ -15,11 +17,15 @@ final class Preferences: ObservableObject {
     @Published private(set) var book: ProgressBook
     @Published var trusted = false
     @Published var last: Word?
+    @Published private(set) var session: [Int: Word] = [:]
+    var lastOrigin: Origin?
+    var lastPack: (labels: Int, system: Int, truncated: Bool)?
     // Ephemeral snapshot for testing on the destination machine. No log.
     var lastProbe: (calls: Int, milliseconds: Double, matched: Bool)?
     @Published var paused: Bool { didSet { change(Key.paused, paused) } }
     @Published var menusOnly: Bool { didSet { change(Key.menus, menusOnly) } }
     @Published var extra: Bool { didSet { change(Key.extra, extra) } }
+    @Published var discovery: Bool { didSet { change(Key.discovery, discovery) } }
     @Published var inline: Bool { didSet { change(Key.inline, inline) } }
     var onChange: (() -> Void)?
     var onMove: ((Int, Stage) -> Void)?
@@ -29,8 +35,10 @@ final class Preferences: ObservableObject {
 
     init() {
         let defaults = UserDefaults.standard
-        defaults.register(defaults: [Key.extra: true, Key.inline: true])
-        self.book = ProgressBook(saved: defaults.data(forKey: Key.progress))
+        defaults.register(defaults: [Key.extra: true, Key.inline: true, Key.discovery: true])
+        self.book = ProgressBook(saved: defaults.data(forKey: Key.progress),
+                                 discovered: defaults.data(forKey: Key.discovered))
+        self.discovery = defaults.bool(forKey: Key.discovery)
         self.paused = defaults.bool(forKey: Key.paused)
         self.menusOnly = defaults.bool(forKey: Key.menus)
         self.extra = defaults.bool(forKey: Key.extra)
@@ -44,8 +52,26 @@ final class Preferences: ObservableObject {
 
     func save(_ newBook: ProgressBook) {
         let data = newBook.data
-        guard data != book.data else { return }
+        let baselineChanged = data != book.data
+        let discoveredChanged = book.discovered != newBook.discovered
+        guard baselineChanged || discoveredChanged else { return }
         book = newBook
-        storage.set(data, forKey: Key.progress)
+        if baselineChanged { storage.set(data, forKey: Key.progress) }
+        if discoveredChanged { storage.set(book.discovered, forKey: Key.discovered) }
+    }
+
+    func remember(_ match: Match, primary: Bool) {
+        let word = match.word
+        if word.isDiscovered, session[word.id] != word { session[word.id] = word }
+        if primary {
+            if last != word { last = word }
+            lastOrigin = match.origin
+        }
+    }
+
+    func clearSession() {
+        session.removeAll()
+        last = nil
+        lastOrigin = nil
     }
 }

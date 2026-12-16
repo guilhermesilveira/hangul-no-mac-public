@@ -18,7 +18,7 @@ enum Pointer {
 }
 
 /// A global mouse monitor observes other applications. No keyboard monitor,
-/// event tap, screen recording or continuous accessibility polling.
+/// event tap or screen recording. This does not issue AX queries per move.
 final class MouseMonitor {
     private var token: Any?
     private var dwell = Dwell()

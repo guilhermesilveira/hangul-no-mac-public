@@ -43,7 +43,6 @@ final class Labels {
         draw()
         guard primary != nil || extra != nil else { return }
         if let id = extra?.target.id { previousID = id }
-        if let word = primary?.match.word, preferences.last?.id != word.id { preferences.last = word }
         if !same, reason != .click, let primary, visits.book.stage(primary.id) == .korean {
             let item = DispatchWorkItem { [weak self] in
                 guard let self, self.primary == primary, let point = Pointer.location(),
@@ -68,13 +67,17 @@ final class Labels {
             primaryFrame = front.present(primary, stage: visits.book.stage(primary.id),
                                          reveal: showingHint, detached: reason == .click,
                                          inline: preferences.inline, avoiding: nil)
-            if primaryFrame != nil { visible.insert(primary.id) }
+            if primaryFrame != nil {
+                visible.insert(primary.id)
+                preferences.remember(primary.match, primary: true)
+            }
         } else { front.hide() }
         if let extra {
             if bonus.present(extra.target, stage: visits.book.stage(extra.target.id),
                              reveal: false, detached: false, inline: preferences.inline,
                              avoiding: primaryFrame) != nil {
                 visible.insert(extra.target.id)
+                preferences.remember(extra.target.match, primary: primaryFrame == nil)
             }
         } else { bonus.hide() }
         if visits.display(visible, now: now) { preferences.save(visits.book) }
@@ -108,7 +111,7 @@ final class Labels {
     func reset() {
         clear()
         visits = Visits()
-        preferences.last = nil
+        preferences.clearSession()
         preferences.save(visits.book)
     }
 }

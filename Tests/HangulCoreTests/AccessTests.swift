@@ -184,3 +184,54 @@ private let viewport = CGRect(x: 0, y: 0, width: 1200, height: 800)
     #expect(make("Open", CGRect(x: 1, y: 1, width: 5_000, height: 40)) == nil)
     #expect(make("Open", rect)?.hasExactTitle == true)
 }
+
+/// The two nested vectors are virtual. The sampler must never request the
+/// whole window, descriptions on groups, or a third level of descendants.
+private final class LargeWindow: ContextReading {
+    var ranges: [Range<Int>] = []
+    var reads = 0
+    var metadata = 0
+    var exhausted: Bool { reads >= 30 }
+    func focusedWindow() -> Int? { reads += 1; return -1 }
+    func owns(_ node: Int) -> Bool { true }
+    func role(_ node: Int) -> Role {
+        reads += 1
+        if node == -1 { return .window }
+        return node < 1_000_000 ? .toolbar : .button
+    }
+    func parent(_ node: Int) -> Int? { Issue.record("Unexpected ascent"); return nil }
+    func attributes(_ node: Int, role: Role) -> Attributes? {
+        #expect(role == .button)
+        reads += 1
+        metadata += 1
+        return nil
+    }
+    func count(_ container: Int) -> Int { reads += 1; return 1_000_000 }
+    func slice(_ container: Int, start: Int, limit: Int) -> [Int] {
+        #expect(container < 1_000_000)
+        reads += 1
+        let range = start..<(start + limit)
+        ranges.append(range)
+        return range.map { container == -1 ? $0 : $0 + 1_000_000 }
+    }
+    func hit(_ point: CGPoint) -> Int? { nil }
+    func shownMenu(_ node: Int) -> Int? { nil }
+    func same(_ a: Int, _ b: Int) -> Bool { a == b }
+}
+
+@Test func samplingHugeWindowsIsIndependentOfTheTotalNumberOfChildren() {
+    var rng = Seeded()
+    let reader = LargeWindow()
+    let probe = Probe(reader, menusOnly: false)
+    for _ in 0..<100 {
+        reader.reads = 0
+        reader.metadata = 0
+        let resolution = probe.examine(.sample, screen: viewport, includeExtra: false,
+                                       existing: nil, previous: nil, using: &rng)
+        #expect(resolution.primary == nil && resolution.extra == nil)
+        #expect(reader.reads <= 30 && reader.metadata == 6)
+    }
+    #expect(reader.ranges.count == 200)
+    #expect(reader.ranges.allSatisfy { $0.count == 8 && $0.upperBound <= 1_000_000 })
+    #expect(reader.ranges.contains { $0.lowerBound > 900_000 })
+}

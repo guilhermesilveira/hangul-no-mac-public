@@ -15,22 +15,26 @@ struct Inspection: @unchecked Sendable {
     let includeExtra: Bool
     let existing: Suggestion?
     let previous: Int?
+    let dictionaries: Dictionaries
 
     struct Result: @unchecked Sendable {
         var primary: Target?
         var extra: Suggestion?
         var calls = 0
         var elapsed: TimeInterval = 0
+        var missing: [TranslationInput] = []
     }
 
     func run(system: AXUIElement) -> Result {
         let start = ProcessInfo.processInfo.systemUptime
         let reader = AXReader(system: system, pid: pid)
-        let probe = Probe(reader, menusOnly: menusOnly)
+        let commands = Commands(application: dictionaries.application, system: dictionaries.system,
+                                translated: dictionaries.translated)
+        let probe = Probe(reader, menusOnly: menusOnly, commands: commands)
         var generator = SystemRandomNumberGenerator()
         let result = probe.examine(trigger, screen: screen, includeExtra: includeExtra,
                                    existing: existing, previous: previous, using: &generator)
         return Result(primary: result.primary, extra: result.extra, calls: reader.calls,
-                      elapsed: ProcessInfo.processInfo.systemUptime - start)
+                      elapsed: ProcessInfo.processInfo.systemUptime - start, missing: commands.missing)
     }
 }

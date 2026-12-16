@@ -51,8 +51,15 @@ final class AXReader: ContextReading {
     }
 
     func role(_ element: Element) -> Role {
-        guard let name = read(element, kAXRoleAttribute) as? String else { return .other }
+        guard owns(element), let name = read(element, kAXRoleAttribute) as? String else { return .other }
         return Role(rawValue: name) ?? .other
+    }
+
+    func focusedWindow() -> Element? {
+        let app = AXUIElementCreateApplication(pid)
+        guard let value = read(app, kAXFocusedWindowAttribute),
+              CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
+        return (value as! Element)
     }
 
     func parent(_ element: Element) -> Element? {
@@ -70,10 +77,10 @@ final class AXReader: ContextReading {
     func attributes(_ element: Element, role: Role) -> Attributes? {
         guard role.isControl, take() else { return nil }
         let names = [kAXTitleAttribute, kAXDescriptionAttribute, kAXPositionAttribute,
-                     kAXSizeAttribute, kAXEnabledAttribute] as CFArray
+                     kAXSizeAttribute, kAXEnabledAttribute, kAXIdentifierAttribute] as CFArray
         var result: CFArray?
         guard ok(AXUIElementCopyMultipleAttributeValues(element, names, [], &result)),
-              let fields = result as? [AnyObject], fields.count == 5,
+              let fields = result as? [AnyObject], fields.count == 6,
               CFGetTypeID(fields[2]) == AXValueGetTypeID(), CFGetTypeID(fields[3]) == AXValueGetTypeID()
         else { return nil }
         var position = CGPoint.zero, size = CGSize.zero
@@ -83,7 +90,8 @@ final class AXReader: ContextReading {
         else { return nil }
         return Attributes(title: fields[0] as? String, description: fields[1] as? String,
                           frame: CGRect(origin: position, size: size),
-                          enabled: (fields[4] as? NSNumber)?.boolValue ?? true)
+                          enabled: (fields[4] as? NSNumber)?.boolValue ?? true,
+                          identifier: fields[5] as? String)
     }
 
     func count(_ container: Element) -> Int {

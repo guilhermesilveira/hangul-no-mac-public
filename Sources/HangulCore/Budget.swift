@@ -1,6 +1,6 @@
 import Foundation
 
-/// One budget per pointer stop, click, or menu opening. Check before each
+/// One budget per pointer stop, click, menu event or sample. Check before each
 /// remote attribute lookup. The last in-flight call has its own AX timeout.
 public struct Budget {
     public static let maxCalls = 30

@@ -82,3 +82,44 @@ import Testing
     }
     #expect(visits.book.stage(2) == .practice)
 }
+
+@Test func discoveredMeaningsShareProgressAndRestoreAlongsideVersionOne() {
+    let pt = Word.localized("Mesclar Camadas", language: .pt, korean: "레이어 병합")
+    let en = Word.localized("Merge Layers", language: .en, korean: "레이어 병합")
+    let different = Word.localized("Mesclar Camadas", language: .pt, korean: "레이어 합치기")
+    #expect(pt.id == en.id && pt.id != different.id && pt.isDiscovered)
+    #expect(Word.localized("Abrir", language: .pt, korean: "열기").id == 0)
+    var book = ProgressBook(saved: Data([4, 2]))
+    #expect(book.score(pt.id) == 0 && book.discovered.isEmpty)
+    var visits = Visits(book: book)
+    visits.display([pt.id], now: 0)
+    visits.display([], now: 0.2)
+    #expect(visits.book.discovered.isEmpty)
+    visits.display([pt.id], now: 1)
+    visits.display([en.id], now: 1.2)
+    visits.display([], now: 2)
+    #expect(visits.book.score(en.id) == 1)
+    book = visits.book
+    for _ in 0..<10_000 { book.record(en.id, revealed: false) }
+    book.record(pt.id, revealed: true)
+    #expect(book.discovered.count == 9)
+    book.record(different.id, revealed: false)
+    var restored = ProgressBook(saved: book.data, discovered: book.discovered)
+    #expect(restored.score(0) == 4 && restored.score(1) == 2)
+    #expect(restored.discoveryCount == 2 && restored.discovered.count == 18)
+    #expect(restored.score(en.id) == 4 && restored.score(different.id) == 1)
+    restored.record(en.id, revealed: true)
+    #expect(restored.stage(pt.id) == .practice)
+    restored.move(pt.id, to: .introduction)
+    #expect(restored.score(en.id) == 0 && restored.score(different.id) == 1)
+}
+
+@Test func invalidDynamicProgressCannotAddressLegacyBytes() {
+    for bytes in [Data([4, 3]), Data(repeating: .max, count: 9), Data(repeating: 0, count: 90)] {
+        var book = ProgressBook(saved: Data([3]), discovered: bytes)
+        book.record(-1, revealed: true)
+        book.move(1_000_000, to: .korean)
+        #expect(book.discovered.isEmpty && book.score(0) == 3)
+        #expect(book.score(-1) == 0 && book.score(1_000_000) == 0)
+    }
+}

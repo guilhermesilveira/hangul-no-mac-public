@@ -44,7 +44,8 @@ public enum Geometry {
     /// gutter and shortcut area. Non-menu controls always use external tags.
     public static func labelRegion(for target: Target, box: CGRect, source: CGFloat,
                                    translation: CGFloat) -> CGRect? {
-        guard target.hasExactTitle, (18...50).contains(box.height) else { return nil }
+        guard target.hasExactTitle, target.match.mayCoverOriginal,
+              (18...50).contains(box.height) else { return nil }
         switch target.role {
         case .menuBarItem:
             guard translation + 6 <= box.width, source + 28 >= box.width else { return nil }
