@@ -13,28 +13,34 @@ struct Inspection: @unchecked Sendable {
     let screen: CGRect
     let menusOnly: Bool
     let includeExtra: Bool
-    let existing: Suggestion?
-    let previous: Int?
+    let existing: [Suggestion]
+    let previous: Set<Int>
+    let quantity: Int
+    let progress: ProgressBook
     let dictionaries: Dictionaries
 
     struct Result: @unchecked Sendable {
         var primary: Target?
-        var extra: Suggestion?
+        var extras: [Suggestion] = []
         var calls = 0
         var elapsed: TimeInterval = 0
         var missing: [TranslationInput] = []
+        var pendingFrames: [TranslationInput: CGRect] = [:]
     }
 
     func run(system: AXUIElement) -> Result {
         let start = ProcessInfo.processInfo.systemUptime
         let reader = AXReader(system: system, pid: pid)
         let commands = Commands(application: dictionaries.application, system: dictionaries.system,
-                                translated: dictionaries.translated)
-        let probe = Probe(reader, menusOnly: menusOnly, commands: commands)
+                                bundled: dictionaries.bundled, context: dictionaries.context,
+                                mode: dictionaries.mode, translated: dictionaries.translated)
+        let probe = Probe(reader, menusOnly: menusOnly, commands: commands, progress: progress)
         var generator = SystemRandomNumberGenerator()
         let result = probe.examine(trigger, screen: screen, includeExtra: includeExtra,
-                                   existing: existing, previous: previous, using: &generator)
-        return Result(primary: result.primary, extra: result.extra, calls: reader.calls,
-                      elapsed: ProcessInfo.processInfo.systemUptime - start, missing: commands.missing)
+                                   existing: existing, previous: previous, quantity: quantity, using: &generator)
+        let missing = result.missing
+        return Result(primary: result.primary, extras: result.extras, calls: reader.calls,
+                      elapsed: ProcessInfo.processInfo.systemUptime - start, missing: missing,
+                      pendingFrames: commands.pendingFrames.filter { missing.contains($0.key) })
     }
 }

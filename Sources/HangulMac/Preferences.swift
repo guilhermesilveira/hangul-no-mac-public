@@ -7,6 +7,10 @@ final class Preferences: ObservableObject {
         static let progress = "words-v1"
         static let discovered = "discovered-scores-v2"
         static let discovery = "window-sampling"
+        static let translation = "translation-mode"
+        static let suggestions = "number-of-suggestions"
+        static let interval = "suggestion-seconds"
+        static let onSwitch = "suggest-on-activation"
         static let menus = "menus-only"
         static let extra = "one-more"
         static let inline = "inline-when-ready"
@@ -19,13 +23,17 @@ final class Preferences: ObservableObject {
     @Published var last: Word?
     @Published private(set) var session: [Int: Word] = [:]
     var lastOrigin: Origin?
-    var lastPack: (labels: Int, system: Int, truncated: Bool)?
+    var lastPack: (labels: Int, system: Int, bundled: Int, truncated: Bool)?
     // Ephemeral snapshot for testing on the destination machine. No log.
     var lastProbe: (calls: Int, milliseconds: Double, matched: Bool)?
     @Published var paused: Bool { didSet { change(Key.paused, paused) } }
     @Published var menusOnly: Bool { didSet { change(Key.menus, menusOnly) } }
     @Published var extra: Bool { didSet { change(Key.extra, extra) } }
     @Published var discovery: Bool { didSet { change(Key.discovery, discovery) } }
+    @Published var translationMode: TranslationMode { didSet { change(Key.translation, translationMode.rawValue) } }
+    @Published var suggestionCount: Int { didSet { change(Key.suggestions, suggestionCount) } }
+    @Published var interval: Int { didSet { change(Key.interval, interval) } }
+    @Published var onSwitch: Bool { didSet { change(Key.onSwitch, onSwitch) } }
     @Published var inline: Bool { didSet { change(Key.inline, inline) } }
     var onChange: (() -> Void)?
     var onMove: ((Int, Stage) -> Void)?
@@ -35,7 +43,13 @@ final class Preferences: ObservableObject {
 
     init() {
         let defaults = UserDefaults.standard
-        defaults.register(defaults: [Key.extra: true, Key.inline: true, Key.discovery: true])
+        defaults.register(defaults: [Key.extra: true, Key.inline: true, Key.discovery: true,
+                                     Key.interval: Discovery.defaultSeconds, Key.suggestions: 1])
+        self.translationMode = TranslationMode(rawValue: defaults.string(forKey: Key.translation) ?? "") ?? .automatic
+        self.suggestionCount = min(3, max(1, defaults.integer(forKey: Key.suggestions)))
+        let seconds = defaults.integer(forKey: Key.interval)
+        self.interval = Discovery.intervals.contains(seconds) ? seconds : Discovery.defaultSeconds
+        self.onSwitch = defaults.object(forKey: Key.onSwitch) as? Bool ?? defaults.bool(forKey: Key.discovery)
         self.book = ProgressBook(saved: defaults.data(forKey: Key.progress),
                                  discovered: defaults.data(forKey: Key.discovered))
         self.discovery = defaults.bool(forKey: Key.discovery)
@@ -45,7 +59,7 @@ final class Preferences: ObservableObject {
         self.inline = defaults.bool(forKey: Key.inline)
     }
 
-    private func change(_ key: String, _ value: Bool) {
+    private func change(_ key: String, _ value: Any) {
         storage.set(value, forKey: key)
         onChange?()
     }

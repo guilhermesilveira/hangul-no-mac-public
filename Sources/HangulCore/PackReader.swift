@@ -10,6 +10,7 @@ public extension LanguagePack {
         let reader = PackReader(cancelled: cancelled)
         if let resources = reader.folder("Contents/Resources", in: root) {
             reader.apple(resources)
+            if let locale = reader.folder("locale", in: resources) { reader.gettext(locale) }
         }
         for name in ["Google Chrome Framework", "Chromium Framework", "Electron Framework"] {
             if let resources = reader.folder("Contents/Frameworks/\(name).framework/Resources", in: root) {
@@ -171,13 +172,39 @@ private final class PackReader {
         }
     }
 
+    func gettext(_ root: URL) {
+        func catalogs(_ locales: [String]) -> [String: URL] {
+            for name in locales {
+                if let dir = folder(name + "/LC_MESSAGES", in: root) {
+                    let entries = files(dir, extension: "mo")
+                    if !entries.isEmpty { return entries }
+                }
+            }
+            return [:]
+        }
+        let pt = catalogs(["pt_BR.UTF-8", "pt_BR", "pt", "pt_PT"])
+        let ko = catalogs(["ko_KR.UTF-8", "ko_KR", "ko"])
+        for name in Set(pt.keys).union(ko.keys).sorted().prefix(12) {
+            guard !stopped else { return }
+            let source = pt[name].flatMap(read).flatMap(Gettext.read) ?? [:]
+            let target = ko[name].flatMap(read).flatMap(Gettext.read) ?? [:]
+            add(source, language: .pt, target: target, kind: .generic)
+            for key in Set(source.keys).union(target.keys) {
+                guard !stopped else { return }
+                rowsRemaining -= 1
+                guard let label = key.split(separator: "\u{04}").last else { continue }
+                pack.add(String(label), language: .en, korean: target[key], key: key, kind: .generic)
+            }
+        }
+    }
+
     func chromium(_ root: URL) {
         func get(_ names: [String]) -> Table? {
             guard let localized = localization(names, in: root),
                   let data = read(localized.appendingPathComponent("locale.pak")) else { return nil }
             return ChromiumStrings.read(data)
         }
-        guard let target = get(korean) else { return }
+        let target = get(korean)
         add(get(portuguese), language: .pt, target: target, kind: .generic)
         add(get(english), language: .en, target: target, kind: .generic)
     }

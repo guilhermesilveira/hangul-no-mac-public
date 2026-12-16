@@ -1,13 +1,6 @@
 import Foundation
 
-public enum SourceLanguage: String, Hashable, Sendable { case pt, en }
-
-/// Only sourced from a shipped language table. No AX title is forwarded to a
-/// model, even for a menu item or button that looks like a short command.
-public struct TranslationInput: Hashable, Sendable {
-    public let label: String
-    public let language: SourceLanguage
-}
+public enum SourceLanguage: String, Hashable, Sendable { case pt, en, unknown }
 
 /// Localized UI resources can also contain document templates, diagnostics,
 /// placeholders or markup. Keep only short, literal, whole labels.
@@ -87,8 +80,13 @@ public struct LanguagePack: Sendable {
         guard let label = CommandText.clean(source), let normalized = Lexicon.key(label),
               !key.isEmpty, key.utf8.prefix(161).count <= 160 else { return }
         let translation = korean.flatMap { CommandText.clean($0, korean: true) }
-        // A variable, missing glyph or untranslated value isn't a Korean pair.
-        guard korean == nil || translation != nil else { return }
+        // Some bundles ship an empty value or copy the original into ko.
+        // Keep that literal for local translation, but reject invalid formats.
+        if let korean, translation == nil {
+            guard korean.utf8.prefix(129).count <= 128,
+                  korean.trimmingCharacters(in: .whitespaces).isEmpty || Lexicon.key(korean) == normalized
+            else { return }
+        }
         let entry = Entry(input: TranslationInput(label: label, language: language),
                           korean: translation, identifier: key, kind: kind)
         if var bucket = index[normalized] {
@@ -129,34 +127,54 @@ public struct LanguagePack: Sendable {
 public final class Commands {
     private let application: LanguagePack
     private let system: LanguagePack
-    private let translated: [TranslationInput: String]
+    private let bundled: LanguagePack
+    private let context: AppContext
+    private let mode: TranslationMode
+    private let translated: [TranslationInput: ModelAnswer]
     public private(set) var missing: [TranslationInput] = []
+    public private(set) var pendingFrames: [TranslationInput: CGRect] = [:]
 
     public init(application: LanguagePack = LanguagePack(), system: LanguagePack = LanguagePack(),
-                translated: [TranslationInput: String] = [:]) {
+                bundled: LanguagePack = LanguagePack(), context: AppContext = .general,
+                mode: TranslationMode = .automatic, translated: [TranslationInput: ModelAnswer] = [:]) {
         self.application = application
         self.system = system
+        self.bundled = bundled
+        self.context = context
+        self.mode = mode
         self.translated = translated
     }
 
-    public func lookup(_ text: String, role: Role, identifier: String? = nil) -> Match? {
+    public func lookup(_ text: String, role: Role, identifier: String? = nil,
+                       title: Bool = false, shortcut: Bool = false, frame: CGRect? = nil) -> Match? {
         guard role.isControl, let normalized = Lexicon.key(text) else { return nil }
         var pending: TranslationInput?
-        for (pack, origin) in [(application, Origin.application), (system, Origin.system)] {
+        for (pack, origin) in [(application, Origin.application), (bundled, .bundled), (system, .system)] {
             switch pack.find(normalized, role: role, identifier: identifier) {
             case .ambiguous: return nil
             case .absent: continue
             case .found(let entry):
                 if let korean = entry.korean { return match(entry.input, korean, origin) }
-                if pending == nil { pending = entry.input }
+                if pending == nil {
+                    pending = TranslationInput(label: entry.input.label, language: entry.input.language,
+                                               context: context, role: role)
+                }
             }
         }
         if let common = Lexicon.standard.lookup(text) { return common }
-        guard let pending else { return nil }
-        if let ko = translated[pending], let clean = CommandText.clean(ko, korean: true) {
-            return match(pending, clean, .onDevice)
+        guard mode != .disabled else { return nil }
+        if pending == nil, mode == .automatic, title {
+            pending = TranslationInput.action(text, role: role, context: context,
+                                              identifier: identifier, shortcut: shortcut)
         }
-        if missing.count < 4 && !missing.contains(pending) { missing.append(pending) }
+        guard let pending else { return nil }
+        if let answer = translated[pending] {
+            return match(pending, answer.korean, answer.origin)
+        }
+        if missing.count < 4 && !missing.contains(pending) {
+            missing.append(pending)
+            pendingFrames[pending] = frame
+        }
         return nil
     }
 

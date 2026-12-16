@@ -11,6 +11,7 @@ final class AXBridge {
     private var observer: AXObserver?
     private var generation = 0
     private var working = false
+    var occupied: Bool { working || pending != nil }
     private var pending: Inspection?
     private(set) var pid: pid_t?
     var onResult: ((Inspection, Inspection.Result) -> Void)?

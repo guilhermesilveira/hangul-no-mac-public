@@ -90,7 +90,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         add(preferences.paused ? "Retomar etiquetas" : "Pausar etiquetas", #selector(pause))
         menu.addItem(.separator())
         add("Apenas menus", #selector(toggleMenus), checked: preferences.menusOnly)
-        add("Uma palavra extra", #selector(toggleExtra), checked: preferences.extra)
+        add("Sugerir ao apontar e clicar", #selector(toggleExtra), checked: preferences.extra)
+        add("Sugerir ao trocar de app", #selector(toggleSwitch), checked: preferences.onSwitch)
+        add("Renovar a cada \(preferences.interval) s", #selector(toggleDiscovery), checked: preferences.discovery)
         add("Coreano sobre o texto conhecido", #selector(toggleInline), checked: preferences.inline)
         if let last = preferences.last {
             menu.addItem(.separator())
@@ -106,6 +108,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     @objc private func pause() { preferences.paused.toggle() }
     @objc private func toggleMenus() { preferences.menusOnly.toggle() }
     @objc private func toggleExtra() { preferences.extra.toggle() }
+    @objc private func toggleSwitch() { preferences.onSwitch.toggle() }
+    @objc private func toggleDiscovery() { preferences.discovery.toggle() }
     @objc private func toggleInline() { preferences.inline.toggle() }
     @objc private func easier() {
         if let last = preferences.last { preferences.onMove?(last.id, .introduction) }

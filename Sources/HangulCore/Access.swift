@@ -32,20 +32,22 @@ public struct Attributes {
     public let title: String?
     public let description: String?
     public let identifier: String?
+    public let hasShortcut: Bool
     public let frame: CGRect
     public let enabled: Bool
 
     public init(title: String?, description: String?, frame: CGRect, enabled: Bool,
-                identifier: String? = nil) {
+                identifier: String? = nil, hasShortcut: Bool = false) {
         self.title = title
         self.description = description
         self.identifier = identifier
+        self.hasShortcut = hasShortcut
         self.frame = frame
         self.enabled = enabled
     }
 }
 
-/// A snapshot never contains an arbitrary app string or an AX reference.
+/// Only matched commands leave the inspection. No AX reference is retained here.
 /// All coordinates use the AX origin at the top left of the primary display.
 public struct Target: Equatable, Sendable {
     public let match: Match
@@ -62,7 +64,8 @@ public struct Target: Equatable, Sendable {
         let fromTitle = !title.isEmpty
         // A custom title cannot be rescued by a generic AXDescription.
         guard let result = commands.lookup(fromTitle ? title : attributes.description ?? "",
-                                           role: role, identifier: attributes.identifier)
+                                           role: role, identifier: attributes.identifier, title: fromTitle,
+                                           shortcut: attributes.hasShortcut, frame: box)
         else { return nil }
         self.match = result
         self.frame = box
@@ -92,11 +95,14 @@ public struct Probe<Reader: AccessReading> {
     let reader: Reader
     let menusOnly: Bool
     let commands: Commands
+    let progress: ProgressBook?
 
-    public init(_ reader: Reader, menusOnly: Bool, commands: Commands = Commands()) {
+    public init(_ reader: Reader, menusOnly: Bool, commands: Commands = Commands(),
+                progress: ProgressBook? = nil) {
         self.reader = reader
         self.menusOnly = menusOnly
         self.commands = commands
+        self.progress = progress
     }
 
     public func target(_ node: Node, role: Role) -> Target? {
@@ -121,24 +127,36 @@ public struct Probe<Reader: AccessReading> {
         in group: Node, role: Role, excluding: Int?, previous: Int?,
         viewport: CGRect, using generator: inout R
     ) -> Target? {
+        neighbors(in: group, role: role, excluding: Set([excluding].compactMap { $0 }),
+                  previous: Set([previous].compactMap { $0 }), quantity: 1,
+                  viewport: viewport, using: &generator, visible: { _ in true }).first
+    }
+
+    /// All the requested neighbors share one sample and the same AX budget.
+    func neighbors<R: RandomNumberGenerator>(
+        in group: Node, role: Role, excluding: Set<Int>, previous: Set<Int>, quantity: Int,
+        viewport: CGRect, using generator: inout R, visible: (Target) -> Bool
+    ) -> [Target] {
         let menu = role == .menu
-        guard menu || (role.isGroup && !menusOnly), !reader.exhausted else { return nil }
+        guard quantity > 0, menu || (role.isGroup && !menusOnly), !reader.exhausted else { return [] }
         let count = reader.count(group)
-        guard count > 0 else { return nil }
+        guard count > 0 else { return [] }
         let limit = min(count, menu ? Self.menuLimit : Self.controlLimit)
         let offset = Int.random(in: 0...(count - limit), using: &generator)
         let sample = reader.slice(group, start: offset, limit: limit).prefix(limit)
-        var fallback: Target?
+        var used = excluding
+        var selected = [Target](), fallback = [Target]()
         for child in sample.shuffled(using: &generator).prefix(Self.candidateLimit) {
-            if reader.exhausted { break }
+            if reader.exhausted || selected.count >= quantity { break }
             let kind = reader.role(child)
             guard kind.isControl, (menu ? kind == .menuItem : !kind.isMenuControl),
-                  let candidate = target(child, role: kind), candidate.id != excluding,
-                  viewport.contains(CGPoint(x: candidate.frame.midX, y: candidate.frame.midY))
-            else { continue }
-            if candidate.id != previous { return candidate }
-            fallback = candidate
+                  let candidate = target(child, role: kind), !used.contains(candidate.id),
+                  viewport.contains(CGPoint(x: candidate.frame.midX, y: candidate.frame.midY)),
+                  visible(candidate) else { continue }
+            used.insert(candidate.id)
+            if previous.contains(candidate.id) { fallback.append(candidate) }
+            else { selected.append(candidate) }
         }
-        return fallback
+        return selected + fallback.prefix(quantity - selected.count)
     }
 }

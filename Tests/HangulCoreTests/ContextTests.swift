@@ -5,13 +5,14 @@ import Testing
 /// Synthetic AX adapter. No real Mac window, TCC permission or app is involved.
 private final class Scene: ContextReading {
     enum Item: String {
-        case bar, menu, open, copy, rename, secret, blank, toolbar, back, icon, unknown, home, field, window
+        case bar, menu, open, copy, rename, secret, blank, toolbar, back, icon, unknown, home, field, window, headings
     }
 
     var shown = true
     var commands = Commands()
     var windowContents: [Item] = [.toolbar, .field, .blank]
     var windowAvailable = true
+    var menuBarAvailable = false
     var toolbarContents: [Item] = [.back, .unknown, .home]
     var hidden = false
     var alien = false
@@ -21,13 +22,14 @@ private final class Scene: ContextReading {
 
     func owns(_ node: Item) -> Bool { !alien }
     func focusedWindow() -> Item? { windowAvailable ? .window : nil }
+    func menuBar() -> Item? { menuBarAvailable ? .headings : nil }
     func same(_ a: Item, _ b: Item) -> Bool { a == b }
     func shownMenu(_ node: Item) -> Item? { shown && node == .bar ? .menu : nil }
 
     func hit(_ point: CGPoint) -> Item? {
         guard !alien else { return nil }
         switch Int(point.y / 25) {
-        case 0: return .bar
+        case 0: return hidden ? .blank : .bar
         case 1: return hidden ? .blank : .open
         case 2: return hidden ? .blank : .copy
         case 3: return hidden ? .blank : .rename
@@ -47,7 +49,7 @@ private final class Scene: ContextReading {
         case .bar: return .menuBarItem
         case .menu: return .menu
         case .open, .copy, .rename, .secret: return .menuItem
-        case .blank, .field: return .other
+        case .blank, .field, .headings: return .other
         case .toolbar: return .toolbar
         case .window: return .window
         case .back, .unknown, .home: return .button
@@ -87,6 +89,7 @@ private final class Scene: ContextReading {
 
     private func children(_ element: Item) -> [Item] {
         switch element {
+        case .headings: return [.bar, .blank]
         case .bar: return [.menu]
         case .menu: return [.open, .copy, .rename, .secret]
         case .toolbar: return toolbarContents
@@ -103,11 +106,12 @@ private final class Scene: ContextReading {
     }
 
     func run(_ event: Interaction<Item>, menusOnly: Bool = false, extra: Bool = true,
-             prior: Neighbor<Item>? = nil) -> Resolution<Item> {
+             prior: Neighbor<Item>? = nil, quantity: Int = 1) -> Resolution<Item> {
         let probe = Probe(self, menusOnly: menusOnly, commands: commands)
         var rng = SystemRandomNumberGenerator()
         return probe.examine(event, screen: CGRect(x: 0, y: 0, width: 800, height: 600),
-                             includeExtra: extra, existing: prior, previous: prior?.target.id,
+                             includeExtra: extra, existing: [prior].compactMap { $0 },
+                             previous: Set([prior?.target.id].compactMap { $0 }), quantity: quantity,
                              using: &rng)
     }
 }
@@ -216,17 +220,145 @@ private final class Scene: ContextReading {
     #expect(scene.run(.sample).extra?.group == .window)
 }
 
-@Test func passiveDiscoveryDoesNotRepeatWhileIdleOrCompeteWithThePointer() {
+@Test func immediateSwitchAndThirtySecondRotationWithoutMouseActivity() {
     var schedule = Discovery()
-    let empty = schedule.take(at: 5, busy: false)
-    #expect(!empty)
-    schedule.activity(at: 10)
-    let moving = schedule.take(at: 10.1, busy: false)
-    let menuOpen = schedule.take(at: 16, busy: true)
-    let ready = schedule.take(at: 24, busy: false)
-    let unattended = schedule.take(at: 10_000, busy: false)
-    #expect(!moving && !menuOpen && ready && !unattended)
-    schedule.activity(at: 10_001)
-    let again = schedule.take(at: 10_003, busy: false)
-    #expect(again)
+    schedule.configure(pid: 1, onSwitch: true, seconds: 30, now: 0)
+    let early = schedule.take(at: 0.05, busy: false, idleFor: 0)
+    let activated = schedule.take(at: 0.2, busy: false, idleFor: 0)
+    schedule.configure(pid: 1, onSwitch: true, seconds: 30, now: 5)
+    let oldEightSecondTick = schedule.take(at: 8.2, busy: false, idleFor: 8)
+    let first = schedule.take(at: 30.3, busy: false, idleFor: 30)
+    let next = schedule.take(at: 60.4, busy: false, idleFor: 60)
+    #expect(!early && activated && !oldEightSecondTick && first && next)
+    schedule.configure(pid: 2, onSwitch: true, seconds: 30, now: 61)
+    schedule.configure(pid: 3, onSwitch: true, seconds: 30, now: 61.1)
+    let transient = schedule.take(at: 61.2, busy: false, idleFor: 0)
+    let final = schedule.take(at: 61.3, busy: false, idleFor: 0)
+    #expect(!transient && final)
+}
+
+@Test func timerRespectsActivityPauseAndIndependentOptions() {
+    var schedule = Discovery()
+    schedule.configure(pid: 4, onSwitch: false, seconds: 60, now: 10)
+    #expect(schedule.due == 70)
+    schedule.activity(at: 69.98)
+    let moving = schedule.take(at: 70, busy: false, idleFor: 0)
+    let busy = schedule.take(at: 70.4, busy: true, idleFor: 0)
+    let ready = schedule.take(at: 70.8, busy: false, idleFor: 0)
+    let unattended = schedule.take(at: 280, busy: false, idleFor: 210)
+    #expect(!moving && !busy && ready && !unattended && schedule.due == 340)
+    schedule.configure(pid: nil, onSwitch: true, seconds: 60, now: 281)
+    #expect(schedule.due == nil)
+    schedule.configure(pid: 4, onSwitch: true, seconds: nil, now: 282)
+    let once = schedule.take(at: 282.2, busy: false, idleFor: 0)
+    #expect(once && schedule.due == nil)
+    schedule.configure(pid: 5, onSwitch: false, seconds: nil, now: 300)
+    #expect(schedule.due == nil)
+}
+
+@Test func multipleLabelsAreDistinctStableAndShareASingleSlice() throws {
+    let scene = Scene()
+    let menu = scene.run(.opened(.menu), quantity: 99)
+    #expect(menu.extras.count == 3)
+    let ids = Set(menu.extras.map { $0.target.id })
+    #expect(ids.count == 3)
+    #expect(scene.slices == [.menu])
+    #expect(!ids.contains(try #require(menu.primary).id))
+    var rng = SystemRandomNumberGenerator()
+    let retained = Probe(scene, menusOnly: false).examine(.opened(.menu),
+        screen: CGRect(x: 0, y: 0, width: 800, height: 600), includeExtra: true,
+        existing: menu.extras, previous: ids, quantity: 3, using: &rng)
+    #expect(retained.extras.map { $0.target } == menu.extras.map { $0.target })
+    #expect(scene.slices == [.menu])
+    #expect(scene.run(.opened(.menu), quantity: 2).extras.count == 2)
+    #expect(scene.run(.opened(.menu), extra: false, quantity: 3).extras.isEmpty)
+    var pack = LanguagePack()
+    pack.add("Botão customizado", language: .pt, korean: "맞춤 버튼", key: "custom", kind: .control)
+    scene.commands = Commands(application: pack)
+    let cues = scene.run(.sample, quantity: 3).extras
+    #expect(cues.count == 3 && Set(cues.map { $0.target.id }).count == 3)
+}
+
+@Test func aTerminalWithNoEligibleWindowUsesVisibleMenuHeadings() {
+    let scene = Scene()
+    scene.windowAvailable = false
+    scene.menuBarAvailable = true
+    let sample = scene.run(.sample)
+    #expect(sample.extra?.target.match.word.korean == "파일")
+    #expect(scene.slices == [.headings])
+    #expect(scene.run(.sample, prior: sample.extra).extras.isEmpty)
+    scene.hidden = true
+    #expect(scene.run(.sample).extras.isEmpty)
+    scene.hidden = false
+    scene.alien = true
+    #expect(scene.run(.sample).extras.isEmpty)
+}
+
+@Test func anAsynchronousResultMustStillMatchTheVisibleControl() throws {
+    let scene = Scene()
+    scene.toolbarContents = [.unknown]
+    var pack = LanguagePack()
+    pack.add("Botão customizado", language: .pt, korean: nil, key: "custom", kind: .control)
+    scene.commands = Commands(application: pack)
+    #expect(scene.run(.sample).extras.isEmpty)
+    let input = try #require(scene.commands.missing.first)
+    let frame = try #require(scene.commands.pendingFrames[input])
+    let answer = try #require(ModelAnswer("맞춤 버튼", origin: .intelligence))
+    scene.commands = Commands(application: pack, translated: [input: answer])
+    let late = Interaction<Scene.Item>.translated(frame, input)
+    #expect(scene.run(late).extra?.target.match.origin == .intelligence)
+    #expect(scene.run(.translated(frame.offsetBy(dx: 0, dy: 25), input)).extras.isEmpty)
+    scene.hidden = true
+    #expect(scene.run(late).extras.isEmpty)
+    scene.hidden = false
+    scene.commands = Commands()
+    #expect(scene.run(late).extras.isEmpty)
+}
+
+@Test func automaticRoundPrefersUnseenLabelsThenTheLowestScore() throws {
+    let scene = Scene()
+    var progress = ProgressBook()
+    let back = try #require(Lexicon.standard.lookup("Voltar")).word.id
+    let home = try #require(Lexicon.standard.lookup("Home")).word.id
+    progress.move(back, to: .korean)
+    let probe = Probe(scene, menusOnly: false, progress: progress)
+    var rng = SystemRandomNumberGenerator()
+    func select(_ previous: Set<Int>) -> Int? {
+        probe.examine(.sample, screen: CGRect(x: 0, y: 0, width: 800, height: 600),
+                      includeExtra: true, existing: [], previous: previous, using: &rng).extra?.target.id
+    }
+    for _ in 0..<20 { #expect(select([]) == home) }
+    #expect(select([home]) == back)
+    #expect(select([home, back]) == nil)
+}
+
+@Test func pendingModelInputMustBeVisibleAndBelongToTheCurrentWindow() throws {
+    let scene = Scene()
+    scene.toolbarContents = [.unknown]
+    var pack = LanguagePack()
+    pack.add("Botão customizado", language: .pt, korean: nil, key: "custom", kind: .control)
+    scene.commands = Commands(application: pack)
+    _ = scene.run(.sample)
+    let probe = Probe(scene, menusOnly: false, commands: scene.commands)
+    let screen = CGRect(x: 0, y: 0, width: 800, height: 600)
+    #expect(probe.visibleMisses(for: .sample, screen: screen).count == 1)
+    #expect(probe.visibleMisses(for: .sample, screen: .zero).isEmpty)
+    scene.hidden = true
+    #expect(probe.visibleMisses(for: .sample, screen: screen).isEmpty)
+    scene.hidden = false
+    scene.alien = true
+    #expect(probe.visibleMisses(for: .sample, screen: screen).isEmpty)
+}
+
+@Test func missingActivityDoesNotCauseCatchUpBursts() {
+    var clock = Discovery()
+    clock.configure(pid: 42, onSwitch: false, seconds: 8, now: 0)
+    #expect(clock.due == 30)
+    let menuStayedOpen = clock.take(at: 34, busy: true, idleFor: 0)
+    #expect(!menuStayedOpen && clock.due == 64)
+    let idle = clock.take(at: 500, busy: false, idleFor: 300)
+    let tooEarly = clock.take(at: 501, busy: false, idleFor: 0)
+    #expect(!idle && !tooEarly && clock.due == 530)
+    let next = clock.take(at: 530, busy: false, idleFor: 1)
+    #expect(next && clock.due == 560)
 }

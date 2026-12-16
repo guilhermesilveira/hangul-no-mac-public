@@ -12,6 +12,8 @@ final class Coach {
     private var discovery = Discovery()
     private var sampleTimer: Timer?
     private var retryPoint: CGPoint?
+    private var pendingCues: [TranslationInput: CGRect] = [:]
+    private var cueDeadline: TimeInterval = 0
     private var waitingMenu: AXUIElement?
     private var menuRetry: DispatchWorkItem?
     private var asleep = false
@@ -27,11 +29,12 @@ final class Coach {
         labels = Labels(preferences)
         bridge.onEvent = { [weak self] element, name in self?.event(element, name: name) }
         bridge.onResult = { [weak self] inspection, result in self?.received(inspection, result) }
-        translations.onReady = { [weak self] in self?.translationsReady() }
+        translations.onReady = { [weak self] input in self?.translationsReady(input) }
         mouse.onMove = { [weak self] point in
             guard let self else { return }
             self.discovery.activity(at: self.now)
             self.retryPoint = nil
+            self.pendingCues.removeAll()
             if self.hoveredBox?.contains(point) == false { self.hoveredBox = nil }
             self.labels.leave(point)
         }
@@ -97,35 +100,50 @@ final class Coach {
             app?.processIdentifier != ProcessInfo.processInfo.processIdentifier &&
             !excluded.contains(where: { name.hasPrefix($0.lowercased()) })
         let pid = allowed ? app?.processIdentifier : nil
+        if pid != bridge.pid { labels.changedApp() }
         bridge.watch(pid)
-        translations.activate(pid, url: app?.bundleURL)
+        translations.activate(pid, url: app?.bundleURL, context: AppContext(bundleID: name),
+                              mode: preferences.translationMode)
         mouse.enable(pid != nil)
+        discovery.configure(pid: preferences.menusOnly ? nil : pid, onSwitch: preferences.onSwitch,
+                            seconds: preferences.discovery ? preferences.interval : nil, now: now)
+        armDiscovery()
+    }
+
+    private func armDiscovery() {
         sampleTimer?.invalidate()
         sampleTimer = nil
-        if pid != nil, preferences.discovery, !preferences.menusOnly {
-            discovery.activity(at: now)
-            let timer = Timer(timeInterval: Discovery.interval, repeats: true) { [weak self] _ in
-                self?.sampleWindow()
-            }
-            timer.tolerance = 0.8
-            sampleTimer = timer
-            RunLoop.main.add(timer, forMode: .common)
+        guard let due = discovery.due else { return }
+        let delay = max(0.001, due - now)
+        let timer = Timer(fire: Date(timeIntervalSinceNow: delay), interval: 0, repeats: false) {
+            [weak self] _ in self?.sampleWindow()
         }
+        timer.tolerance = min(0.5, delay / 10)
+        sampleTimer = timer
+        RunLoop.main.add(timer, forMode: .common)
     }
 
     private var busy: Bool {
-        menuIsOpen || statusMenuIsOpen || labels.primary != nil || labels.extra != nil ||
-            !preferences.discovery || preferences.menusOnly || asleep || !translations.ready
+        menuIsOpen || statusMenuIsOpen || labels.primary != nil || !labels.extras.isEmpty ||
+            preferences.menusOnly || asleep || !translations.ready || bridge.occupied
     }
 
     private func sampleWindow() {
-        guard discovery.take(at: now, busy: busy) else { return }
+        defer { armDiscovery() }
+        guard discovery.take(at: now, busy: busy, idleFor: Pointer.idleTime) else { return }
+        pendingCues.removeAll()
         request(.sample)
     }
 
-    private func translationsReady() {
+    private func translationsReady(_ input: TranslationInput?) {
         let sources = translations.dictionaries
-        preferences.lastPack = (sources.application.count, sources.system.count, sources.application.truncated)
+        preferences.lastPack = (sources.application.count, sources.system.count,
+                                sources.bundled.count, sources.application.truncated)
+        if let input, let box = pendingCues.removeValue(forKey: input),
+           now < cueDeadline, !busy, discovery.quiet(at: now) {
+            request(.translated(box, input))
+            return
+        }
         if let menu = waitingMenu, menuIsOpen {
             waitingMenu = nil
             request(.opened(menu))
@@ -144,6 +162,7 @@ final class Coach {
         menuIsOpen = false
         retryPoint = nil
         waitingMenu = nil
+        pendingCues.removeAll()
         lastClick = nil
         hoveredBox = nil
         bridge.invalidate()
@@ -153,7 +172,7 @@ final class Coach {
 
     private func request(_ trigger: Trigger) {
         guard let pid = bridge.pid, !statusMenuIsOpen, !preferences.paused, preferences.trusted,
-              let screen = Pointer.screen(at: Pointer.location()) else { return }
+              let screen = trigger.isSample ? Pointer.desktop : Pointer.screen(at: Pointer.location()) else { return }
         // On a cold start wait for the app's own choice of meaning. Never
         // delay the system click, nor replay a click against a changed UI.
         if !translations.ready {
@@ -162,7 +181,9 @@ final class Coach {
             return
         }
         bridge.send(Inspection(pid: pid, trigger: trigger, screen: screen, menusOnly: preferences.menusOnly,
-                               includeExtra: preferences.extra, existing: labels.extra, previous: labels.previousID,
+                               includeExtra: preferences.extra, existing: labels.extras,
+                               previous: trigger.isSample ? labels.previousAutomatic : labels.previousIDs,
+                               quantity: preferences.suggestionCount, progress: preferences.book,
                                dictionaries: translations.dictionaries))
     }
 
@@ -172,9 +193,9 @@ final class Coach {
         if let lastClick, now - lastClick.when < 0.5,
            abs(lastClick.point.x - point.x) < 5, abs(lastClick.point.y - point.y) < 5 { return }
         if hoveredBox?.contains(point) == true || labels.primary?.frame.contains(point) == true { return }
-        if let extra = labels.extra?.target, extra.frame.contains(point) {
+        if let extra = labels.extras.first(where: { $0.target.frame.contains(point) })?.target {
             // The overlay itself may be topmost for system-wide AX hit testing.
-            labels.show(extra, suggestion: nil, reason: .hover)
+            labels.show(extra, suggestions: labels.extras, reason: .hover)
             hoveredBox = extra.frame
         }
         request(.hover(point))
@@ -183,11 +204,12 @@ final class Coach {
     private func click(_ point: CGPoint) {
         discovery.activity(at: now)
         retryPoint = nil
+        pendingCues.removeAll()
         lastClick = (point, now)
         // Keep the pair for a couple of seconds even if clicking destroys
         // the AX element and closes the menu before the next IPC arrives.
         if let target = labels.target(at: point), target.role != .menuBarItem {
-            labels.show(target, suggestion: target.role == .menuItem ? nil : labels.extra, reason: .click)
+            labels.show(target, suggestions: target.role == .menuItem ? [] : labels.extras, reason: .click)
             return
         }
         request(.click(point))
@@ -199,6 +221,7 @@ final class Coach {
         case kAXMenuOpenedNotification:
             retryPoint = nil
             waitingMenu = nil
+            pendingCues.removeAll()
             menuRetry?.cancel()
             hoveredBox = nil
             bridge.invalidate()
@@ -209,7 +232,7 @@ final class Coach {
             let retry = DispatchWorkItem { [weak self] in
                 guard let self else { return }
                 self.menuRetry = nil
-                guard self.menuIsOpen, self.labels.extra == nil,
+                guard self.menuIsOpen, self.labels.extras.isEmpty,
                       self.preferences.extra, self.labels.primary?.role != .menuItem else { return }
                 self.request(.opened(element))
             }
@@ -230,36 +253,43 @@ final class Coach {
     private func received(_ request: Inspection, _ result: Inspection.Result) {
         guard !statusMenuIsOpen, !preferences.paused, preferences.trusted,
               NSWorkspace.shared.frontmostApplication?.processIdentifier == request.pid else { return }
-        preferences.lastProbe = (result.calls, result.elapsed * 1_000, result.primary != nil || result.extra != nil)
+        let matched = result.primary != nil || !result.extras.isEmpty
+        preferences.lastProbe = (result.calls, result.elapsed * 1_000, matched)
         translations.fill(result.missing)
         switch request.trigger {
-        case .sample:
-            guard !busy, discovery.quiet(at: now), let extra = result.extra else { return }
-            labels.show(nil, suggestion: extra, reason: .hover)
+        case .sample, .translated:
+            guard !busy, discovery.quiet(at: now) else { return }
+            if !result.extras.isEmpty {
+                pendingCues.removeAll()
+                labels.show(nil, suggestions: result.extras, reason: .automatic)
+            } else if case .sample = request.trigger {
+                pendingCues = result.pendingFrames
+                cueDeadline = now + 5
+            }
         case .hover(let point):
             guard let actual = Pointer.location(), abs(actual.x - point.x) <= 5,
                   abs(actual.y - point.y) <= 5 else { return }
-            retryPoint = result.primary == nil ? point : nil
-            if result.primary == nil && result.extra == nil {
+            retryPoint = result.primary == nil && !result.missing.isEmpty ? point : nil
+            if !matched {
                 if hoveredBox?.contains(actual) == true { return }
                 if !menuIsOpen { labels.clear(keepClick: true) }
                 return
             }
             if result.primary?.role == .menuItem { menuRetry?.cancel() }
             hoveredBox = result.primary?.frame
-            labels.show(result.primary, suggestion: result.extra, reason: .hover)
+            labels.show(result.primary, suggestions: result.extras, reason: .hover)
         case .opened:
             guard menuIsOpen else { return }
-            if result.primary != nil || result.extra != nil {
-                labels.show(result.primary, suggestion: result.extra, reason: .menu)
+            if matched {
+                labels.show(result.primary, suggestions: result.extras, reason: .menu)
             }
         case .click:
-            if result.primary != nil || result.extra != nil {
-                labels.show(result.primary, suggestion: result.extra, reason: .click)
+            if matched {
+                labels.show(result.primary, suggestions: result.extras, reason: .click)
             }
         case .selected:
             if let primary = result.primary {
-                labels.show(primary, suggestion: nil, reason: .click)
+                labels.show(primary, reason: .click)
             }
         }
     }

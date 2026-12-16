@@ -100,10 +100,9 @@ private final class Fixture {
     #expect(commands.missing.count == 1)
     let input = try #require(commands.missing.first)
     #expect(input.label == "Zoom Layer" && input.language == .en)
-    let filled = Commands(application: pack, translated: [input: "레이어 확대"])
+    let filled = Commands(application: pack, translated: [input: try #require(ModelAnswer("레이어 확대", origin: .onDevice))])
     #expect(filled.lookup("Zoom Layer", role: .button)?.origin == .onDevice)
-    let invalid = Commands(application: pack, translated: [input: "not Hangul"])
-    #expect(invalid.lookup("Zoom Layer", role: .button) == nil)
+    #expect(ModelAnswer("not Hangul", origin: .onDevice) == nil)
     #expect(Commands(system: pack).lookup("Merge Layers", role: .button)?.origin == .system)
 }
 
@@ -186,6 +185,20 @@ private func dataPack(_ entries: [(UInt16, String)], aliases: [(UInt16, UInt16)]
     #expect(commands.lookup("Mais ferramentas", role: .button)?.word.korean == "도구 더보기")
 }
 
+@Test func unlocalizedValuesAndPakWithNoKoreanCanUseTheLocalModel() throws {
+    let files = try Fixture()
+    try files.plist(["en": ["a": "Import Styles", "b": "Join Sheets", "c": "Detach Layers"],
+                     "ko": ["a": "Import Styles", "b": " ", "c": "%@ 레이어"]], "Controls.loctable")
+    let framework = files.app.appendingPathComponent("Contents/Frameworks/Electron Framework.framework/Resources")
+    try files.write(dataPack([(93, "Agrupar janelas")]), "pt_BR.lproj/locale.pak", in: framework)
+    let commands = Commands(application: LanguagePack.application(at: files.app), mode: .translator)
+    for title in ["Import Styles", "Join Sheets", "Detach Layers", "Agrupar janelas"] {
+        #expect(commands.lookup(title, role: .button) == nil)
+    }
+    #expect(commands.missing.map(\.label) == ["Import Styles", "Join Sheets", "Agrupar janelas"])
+    #expect(commands.missing.map(\.language) == [.en, .en, .pt])
+}
+
 @Test func malformedDataPacksFailClosed() {
     let valid = dataPack([(99, "Export a layer")])
     #expect(ChromiumStrings.read(valid)?["99"] == "Export a layer")
@@ -203,7 +216,8 @@ private func dataPack(_ entries: [(UInt16, String)], aliases: [(UInt16, UInt16)]
     var pack = LanguagePack()
     pack.add("Delete Layer", language: .en, korean: "레이어 삭제", key: "delete", kind: .menu)
     pack.add("Split Layer", language: .en, korean: nil, key: "split", kind: .menu)
-    let model = [TranslationInput(label: "Split Layer", language: .en): "레이어 분할"]
+    let model = [TranslationInput(label: "Split Layer", language: .en, role: .menuItem):
+                 try #require(ModelAnswer("레이어 분할", origin: .onDevice))]
     let resolver = Commands(application: pack, translated: model)
     let box = CGRect(x: 10, y: 10, width: 350, height: 25)
     for label in ["Delete Layer", "Split Layer"] {
@@ -211,4 +225,39 @@ private func dataPack(_ entries: [(UInt16, String)], aliases: [(UInt16, UInt16)]
         let target = try #require(Target(role: .menuItem, attributes: info, commands: resolver))
         #expect(Geometry.labelRegion(for: target, box: box, source: 80, translation: 48) == nil)
     }
+}
+
+@Test func gettextHandlesBothByteOrdersContextAndInvalidOffsets() throws {
+    func mo(_ source: String, _ target: String, bigEndian: Bool) -> Data {
+        let first = Data(source.utf8), last = Data(target.utf8)
+        var bytes = Data()
+        let words = [0x950412de, 0, 1, 28, 36, 0, 0, first.count, 44, last.count, 45 + first.count]
+        for n in words {
+            let value = bigEndian ? UInt32(n).bigEndian : UInt32(n).littleEndian
+            withUnsafeBytes(of: value) { bytes.append(contentsOf: $0) }
+        }
+        bytes.append(first)
+        bytes.append(0)
+        bytes.append(last)
+        bytes.append(0)
+        return bytes
+    }
+    let files = try Fixture()
+    let key = "terminal\u{04}Split Right"
+    let korean = mo(key, "오른쪽으로 창 나누기", bigEndian: true)
+    try files.write(korean, "locale/ko_KR.UTF-8/LC_MESSAGES/app.mo")
+    try files.write(mo(key, "Dividir à direita", bigEndian: false), "locale/pt_BR.UTF-8/LC_MESSAGES/app.mo")
+    let app = LanguagePack.application(at: files.app)
+    let resolver = Commands(application: app)
+    #expect(resolver.lookup("Split Right", role: .menuItem)?.word.korean == "오른쪽으로 창 나누기")
+    #expect(resolver.lookup("Dividir à direita", role: .button)?.origin == .application)
+    for i in 0..<korean.count {
+        #expect(Gettext.read(korean.prefix(i))?.isEmpty != false)
+    }
+    for n in [0, 4, 8, 12, 16, 28, 32, 36, 40] {
+        var bad = korean
+        bad[n] = 0xff
+        #expect(Gettext.read(bad)?.isEmpty != false)
+    }
+    #expect(Gettext.read(mo("Tab\0Tabs", "탭", bigEndian: false))?.isEmpty == true)
 }

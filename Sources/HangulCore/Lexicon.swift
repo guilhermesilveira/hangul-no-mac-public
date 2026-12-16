@@ -16,7 +16,7 @@ public struct Word: Equatable, Sendable, Identifiable {
         let bits = digest.prefix(8).reduce(UInt64(0)) { ($0 << 8) | UInt64($1) }
         let id = Int(bits & 0x3fff_ffff_ffff_ffff) | dynamicStart
         return Word(id: id, portuguese: language == .pt ? label : "",
-                    english: language == .en ? label : "", korean: korean, labels: [label])
+                    english: language != .pt ? label : "", korean: korean, labels: [label])
     }
 
     static let dynamicStart = 1 << 62
@@ -25,7 +25,7 @@ public struct Word: Equatable, Sendable, Identifiable {
 }
 
 public enum Origin: Sendable {
-    case application, system, common, onDevice
+    case application, bundled, system, common, onDevice, intelligence
 }
 
 public struct Match: Equatable, Sendable {
@@ -49,7 +49,8 @@ public struct Match: Equatable, Sendable {
     ]
 
     var mayCoverOriginal: Bool {
-        guard origin != .onDevice, let first = label.lowercased().split(separator: " ").first
+        guard origin != .onDevice, origin != .intelligence,
+              let first = label.lowercased().split(separator: " ").first
         else { return false }
         return !Self.preserve.contains(first)
     }

@@ -22,7 +22,7 @@ private final class Badge: NSView {
     }
 }
 
-/// One of two reusable panels. No event handlers, animation timers, focus
+/// A reusable panel. No event handlers, animation timers, focus
 /// changes, accessibility descendants or attempts to perform the host action.
 final class LabelPanel: NSPanel {
     private let badge = Badge()
@@ -79,7 +79,7 @@ final class LabelPanel: NSPanel {
 
     /// Returns the actual frame shown, or nil if the chip doesn't fit safely.
     func present(_ target: Target, stage: Stage, reveal: Bool, detached: Bool,
-                 inline: Bool, avoiding other: CGRect?) -> CGRect? {
+                 inline: Bool, avoiding other: [CGRect]) -> CGRect? {
         let screens = NSScreen.screens
         guard let primary = screens.first else { return hide() }
         let box = Geometry.flip(target.frame, primaryTop: primary.frame.maxY)
@@ -91,7 +91,7 @@ final class LabelPanel: NSPanel {
             if let region = Geometry.labelRegion(for: target, box: box, source: width,
                                                   translation: content.size().width),
                region.height >= content.size().height, screen.frame.contains(region),
-               other?.intersects(region) != true {
+               !other.contains(where: { $0.intersects(region) }) {
                 return display(content, at: region, compact: true)
             }
         }

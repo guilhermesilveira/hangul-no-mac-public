@@ -10,7 +10,7 @@ public enum Geometry {
     /// Place a click-through tag beside the control, never on a different
     /// display. Prefer the outside edge of a menu, then the other side.
     public static func adjacent(to box: CGRect, size: CGSize, screen: CGRect, menu: Bool,
-                                avoiding occupied: CGRect?) -> CGRect? {
+                                avoiding occupied: [CGRect]) -> CGRect? {
         let safe = screen.insetBy(dx: 5, dy: 5)
         guard safe.width >= size.width, safe.height >= size.height, screen.intersects(box)
         else { return nil }
@@ -23,9 +23,9 @@ public enum Geometry {
         // A vertical fallback for a menu would obscure a different row. If
         // the neighboring rows collide, try nudging the second chip instead.
         var candidates = menu ? horizontal : vertical + horizontal
-        if menu, let occupied {
+        for obstacle in occupied where menu {
             for p in horizontal {
-                for y2 in [occupied.minY - size.height - 5, occupied.maxY + 5]
+                for y2 in [obstacle.minY - size.height - 5, obstacle.maxY + 5]
                     where abs(y2 - y) <= min(box.height * 0.7, 15) {
                     candidates.append(CGPoint(x: p.x, y: y2))
                 }
@@ -33,7 +33,7 @@ public enum Geometry {
         }
         for p in candidates {
             let frame = CGRect(origin: p, size: size).integral
-            if safe.contains(frame), occupied?.insetBy(dx: -3, dy: -3).intersects(frame) != true {
+            if safe.contains(frame), !occupied.contains(where: { $0.insetBy(dx: -3, dy: -3).intersects(frame) }) {
                 return frame
             }
         }

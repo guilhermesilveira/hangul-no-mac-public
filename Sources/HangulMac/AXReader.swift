@@ -55,9 +55,12 @@ final class AXReader: ContextReading {
         return Role(rawValue: name) ?? .other
     }
 
-    func focusedWindow() -> Element? {
+    func focusedWindow() -> Element? { appElement(kAXFocusedWindowAttribute) }
+    func menuBar() -> Element? { appElement(kAXMenuBarAttribute) }
+
+    private func appElement(_ key: String) -> Element? {
         let app = AXUIElementCreateApplication(pid)
-        guard let value = read(app, kAXFocusedWindowAttribute),
+        guard let value = read(app, key),
               CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
         return (value as! Element)
     }
@@ -76,11 +79,12 @@ final class AXReader: ContextReading {
 
     func attributes(_ element: Element, role: Role) -> Attributes? {
         guard role.isControl, take() else { return nil }
-        let names = [kAXTitleAttribute, kAXDescriptionAttribute, kAXPositionAttribute,
-                     kAXSizeAttribute, kAXEnabledAttribute, kAXIdentifierAttribute] as CFArray
+        var names = [kAXTitleAttribute, kAXDescriptionAttribute, kAXPositionAttribute,
+                     kAXSizeAttribute, kAXEnabledAttribute, kAXIdentifierAttribute]
+        if role == .menuItem { names.append(kAXMenuItemCmdCharAttribute) }
         var result: CFArray?
-        guard ok(AXUIElementCopyMultipleAttributeValues(element, names, [], &result)),
-              let fields = result as? [AnyObject], fields.count == 6,
+        guard ok(AXUIElementCopyMultipleAttributeValues(element, names as CFArray, [], &result)),
+              let fields = result as? [AnyObject], fields.count == names.count,
               CFGetTypeID(fields[2]) == AXValueGetTypeID(), CFGetTypeID(fields[3]) == AXValueGetTypeID()
         else { return nil }
         var position = CGPoint.zero, size = CGSize.zero
@@ -88,10 +92,12 @@ final class AXReader: ContextReading {
         guard AXValueGetType(p) == .cgPoint, AXValueGetType(s) == .cgSize,
               AXValueGetValue(p, .cgPoint, &position), AXValueGetValue(s, .cgSize, &size)
         else { return nil }
+        let shortcut = fields.count == 7 ? (fields[6] as? String) : nil
         return Attributes(title: fields[0] as? String, description: fields[1] as? String,
                           frame: CGRect(origin: position, size: size),
                           enabled: (fields[4] as? NSNumber)?.boolValue ?? true,
-                          identifier: fields[5] as? String)
+                          identifier: fields[5] as? String,
+                          hasShortcut: shortcut?.count == 1 && shortcut?.first?.isLetter == true)
     }
 
     func count(_ container: Element) -> Int {

@@ -34,6 +34,12 @@ func installedLanguagePacks() throws {
         #expect(chrome.lookup("Transmitir", role: .menuItem)?.word.korean == "전송")
         #expect(chrome.lookup("Favoritos", role: .button)?.word.korean == "북마크")
     }
+    let ghosttyPath = "/Applications/Ghostty.app"
+    if FileManager.default.fileExists(atPath: ghosttyPath) {
+        let terminal = read("Ghostty", at: ghosttyPath)
+        #expect(terminal.lookup("Dividir à direita", role: .menuItem)?.word.korean == "오른쪽으로 창 나누기")
+        #expect(terminal.lookup("Split Right", role: .menuItem)?.origin == .application)
+    }
     let system = LanguagePack.appKit()
     #expect(system.count > 0)
     #expect(Commands(system: system).lookup("Imprimir", role: .menuItem)?.origin == .system)

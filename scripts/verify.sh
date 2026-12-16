@@ -22,10 +22,10 @@ for arch in arm64 x86_64; do
         echo "Caminho de desenvolvimento no pacote ($arch)" >&2
         exit 1
     fi
-    # The Translation framework is absent on the oldest supported Macs.
+    # New on-device frameworks must be optional on the oldest supported Macs.
     if ! awk '/^ *cmd LC_/ { command=$2 }
-        /name .*\/Translation\.framework\// { if (command != "LC_LOAD_WEAK_DYLIB") exit 1 }' "$work/commands"; then
-        echo "Vínculo obrigatório com Translation em $arch" >&2
+        /name .*\/(Translation|FoundationModels)\.framework\// { if (command != "LC_LOAD_WEAK_DYLIB") exit 1 }' "$work/commands"; then
+        echo "Vínculo obrigatório com modelo opcional em $arch" >&2
         exit 1
     fi
     otool -arch "$arch" -L "$exe" > "$work/libraries"
@@ -34,6 +34,10 @@ for arch in arm64 x86_64; do
         exit 1
     fi
     nm -arch "$arch" -u "$exe" > "$work/imports"
+    if [[ "$arch" = arm64 ]]; then
+        grep -q 'FoundationModels.*LanguageModelSession' "$work/imports"
+    fi
+    grep -q 'Translation.*installedSource' "$work/imports"
     grep -q 'AXUIElementCopyElementAtPosition' "$work/imports"
     grep -q 'AXUIElementCopyAttributeValues' "$work/imports"
     grep -q 'AXObserverAddNotification' "$work/imports"

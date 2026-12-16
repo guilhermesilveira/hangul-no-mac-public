@@ -43,8 +43,8 @@ import Testing
         for x in [screen.minX, screen.midX, screen.maxX - 210] {
             for y in [screen.minY, screen.midY, screen.maxY - 24] {
                 let control = CGRect(x: x, y: y, width: 210, height: 24)
-                let one = try #require(Geometry.adjacent(to: control, size: badge, screen: screen, menu: true, avoiding: nil))
-                let two = try #require(Geometry.adjacent(to: control, size: badge, screen: screen, menu: false, avoiding: one))
+                let one = try #require(Geometry.adjacent(to: control, size: badge, screen: screen, menu: true, avoiding: []))
+                let two = try #require(Geometry.adjacent(to: control, size: badge, screen: screen, menu: false, avoiding: [one]))
                 #expect(screen.contains(one) && screen.contains(two))
                 #expect(!control.intersects(one) && !control.intersects(two))
                 #expect(!one.intersects(two))
@@ -52,7 +52,7 @@ import Testing
         }
     }
     let tiny = CGRect(x: 0, y: 0, width: 60, height: 40)
-    #expect(Geometry.adjacent(to: tiny, size: badge, screen: tiny, menu: true, avoiding: nil) == nil)
+    #expect(Geometry.adjacent(to: tiny, size: badge, screen: tiny, menu: true, avoiding: []) == nil)
 }
 
 @Test func titlesCoverOnlyMenuTextWhenThereIsRoom() throws {
@@ -71,4 +71,26 @@ import Testing
     let header = try target(.menuBarItem)
     #expect(Geometry.labelRegion(for: header, box: tiny, source: 66, translation: 31) != nil)
     #expect(Geometry.labelRegion(for: header, box: tiny, source: 66, translation: 120) == nil)
+}
+
+@Test func fourLabelsFitWithoutMaskingEachOtherOrOtherControls() throws {
+    let screen = CGRect(x: 0, y: 0, width: 1440, height: 900)
+    let size = CGSize(width: 140, height: 30)
+    for menu in [true, false] {
+        let controls = (0..<4).map { n in
+            menu ? CGRect(x: 550, y: 540 + 24 * n, width: 240, height: 24) :
+                   CGRect(x: 330 + n * 160, y: 500, width: 100, height: 28)
+        }
+        var used = controls
+        for control in controls {
+            let area = try #require(Geometry.adjacent(to: control, size: size, screen: screen,
+                                                       menu: menu, avoiding: used))
+            #expect(!used.contains(where: { $0.intersects(area) }))
+            used.append(area)
+        }
+        #expect(used.count == 8)
+    }
+    let full = Geometry.adjacent(to: CGRect(x: 490, y: 600, width: 96, height: 24),
+                                 size: size, screen: screen, menu: false, avoiding: [screen])
+    #expect(full == nil)
 }

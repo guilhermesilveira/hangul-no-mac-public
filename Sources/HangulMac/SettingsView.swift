@@ -17,6 +17,34 @@ private final class PanelState: ObservableObject {
     @Published var search = ""
     @Published var learnedOnly = false
     @Published var reset = false
+    @Published var pairs = ""
+    @Published var sample = ""
+    @Published var testing = false
+    private var task: Task<Void, Never>?
+
+    func cancelTest() {
+        task?.cancel()
+        task = nil
+        testing = false
+        sample = ""
+    }
+
+    func test(_ mode: TranslationMode) {
+        cancelTest()
+        testing = true
+        task = Task { @MainActor [weak self] in
+            let start = ProcessInfo.processInfo.systemUptime
+            let answer = await MacModels.answer(.example, mode: mode)
+            guard !Task.isCancelled, let self else { return }
+            self.testing = false
+            let time = Int((ProcessInfo.processInfo.systemUptime - start) * 1000)
+            if let answer {
+                self.sample = "\(TranslationInput.example.label) → \(answer.korean) · \(answer.origin.label) · \(time) ms"
+            } else {
+                self.sample = "Sem resultado para este exemplo. Confira a disponibilidade do modelo e dos idiomas acima."
+            }
+        }
+    }
 }
 
 struct SettingsView: View {
@@ -94,21 +122,22 @@ struct SettingsView: View {
                     Text("Após quatro encontros, o coreano ganha destaque. Pare sobre ele por mais um segundo para rever o original.")
                 }.frame(maxWidth: .infinity, alignment: .leading)
                     .padding(16).background(.quaternary.opacity(0.55), in: RoundedRectangle(cornerRadius: 14))
-                option("Apenas menus", detail: "Desative para incluir botões, abas e controles de barras de ferramentas.", binding: $preferences.menusOnly)
-                option("Descobrir na janela ativa", detail: "A cada 8 segundos, se houve atividade, procura um controle visível para sugerir. A pausa e o modo Apenas menus suspendem a busca.", binding: $preferences.discovery)
-                    .disabled(preferences.menusOnly)
-                option("Uma palavra extra", detail: "Sorteia outro comando visível ao lado do que você está usando.", binding: $preferences.extra)
+                rhythmView
+                Divider()
+                translationView
+                Divider()
+                option("Apenas menus", detail: "Limita as etiquetas aos menus que você usa e suspende sugestões automáticas na janela.", binding: $preferences.menusOnly)
                 option("Coreano sobre o texto conhecido", detail: "Em menus, cobre o título quando há espaço. Desative para usar sempre uma etiqueta ao lado.", binding: $preferences.inline)
                 Text("Feche a janela e procure 한 na barra de menus para pausar ou ajustar o app.").font(.callout).foregroundStyle(.secondary)
                 if let pack = preferences.lastPack {
                     Divider()
                     Label("Recursos de idioma", systemImage: "character.book.closed").font(.headline)
-                    Text("\(pack.labels) rótulos candidatos no último app · \(pack.system) no macOS\(pack.truncated ? " · leitura parcial" : "")")
+                    Text("\(pack.labels) candidatos no último app · \(pack.bundled) no vocabulário específico · \(pack.system) no macOS\(pack.truncated ? " · leitura parcial" : "")")
                         .font(.callout).monospacedDigit()
                     if let word = preferences.last, let origin = preferences.lastOrigin {
                         Text("\(word.original) → \(word.korean) · \(origin.label)").font(.callout)
                     }
-                    Text("Só entram no progresso as etiquetas que você teve tempo de ver. Se um rótulo do pacote vier sem coreano, o macOS 26 ou posterior pode traduzi-lo com os idiomas já instalados.")
+                    Text("Só entram no progresso as etiquetas que você teve tempo de ver.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 if let last = preferences.lastProbe {
@@ -120,6 +149,75 @@ struct SettingsView: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }.padding(20).frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private var rhythmView: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Label("Ritmo das sugestões", systemImage: "timer").font(.headline)
+            HStack {
+                Text("Etiquetas verdes por vez").fontWeight(.medium)
+                Spacer()
+                Picker("Quantidade de sugestões", selection: $preferences.suggestionCount) {
+                    ForEach(1...3, id: \.self) { n in Text("\(n)").tag(n) }
+                }.labelsHidden().pickerStyle(.segmented).frame(width: 148)
+            }
+            Text("É o máximo de sugestões simultâneas, além da etiqueta azul do ponteiro. A quantidade depende do espaço livre.")
+                .font(.callout).foregroundStyle(.secondary)
+            option("Sugerir ao trocar de app", detail: "Ao usar ⌘ Tab ou mudar de aplicativo, mostra uma sugestão assim que a janela estiver pronta.", binding: $preferences.onSwitch)
+                .disabled(preferences.menusOnly)
+            option("Renovar no mesmo app", detail: "Escolhe outros comandos mesmo com o mouse parado. Pausa após três minutos sem atividade no Mac.", binding: $preferences.discovery)
+                .disabled(preferences.menusOnly)
+            HStack {
+                Text("Intervalo").fontWeight(.medium)
+                Spacer()
+                Picker("Intervalo", selection: $preferences.interval) {
+                    ForEach(Discovery.intervals, id: \.self) { seconds in
+                        Text(seconds < 60 ? "\(seconds) s" : "\(seconds / 60) min").tag(seconds)
+                    }
+                }.labelsHidden().pickerStyle(.segmented).frame(width: 264)
+            }.disabled(preferences.menusOnly || !preferences.discovery)
+            option("Sugerir ao apontar e clicar", detail: "Inclui comandos vizinhos do mesmo grupo ou menu.", binding: $preferences.extra)
+        }
+    }
+
+    private var translationView: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Label("Quando faltar a tradução", systemImage: "character.bubble").font(.headline)
+            Picker("Tradução local", selection: $preferences.translationMode) {
+                Text("Apple Intelligence").tag(TranslationMode.automatic)
+                Text("Tradutor da Apple").tag(TranslationMode.translator)
+                Text("Só dicionários").tag(TranslationMode.disabled)
+            }.labelsHidden().pickerStyle(.segmented)
+            Group {
+                switch preferences.translationMode {
+                case .automatic:
+                    Text(MacModels.status).fontWeight(.medium)
+                    Text("Usa o modelo do Mac para rótulos sem tradução e títulos curtos de comandos identificáveis. Se faltar o modelo, tenta o Tradutor da Apple para frases dos pacotes.")
+                case .translator:
+                    Text("Traduz frases dos pacotes de idioma no macOS 26 ou posterior, quando o par de idiomas já está instalado.")
+                case .disabled:
+                    Text("Usa as traduções prontas do aplicativo, do Hangul e do macOS. Todos os modelos ficam desligados.")
+                }
+            }.font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            if preferences.translationMode != .disabled {
+                Text(ui.pairs.isEmpty ? "Conferindo idiomas do Tradutor…" : ui.pairs)
+                    .font(.caption).foregroundStyle(.secondary)
+                    .task(id: preferences.translationMode) {
+                        let value = await MacModels.installedPairs()
+                        if !Task.isCancelled { ui.pairs = value }
+                    }
+                HStack(spacing: 10) {
+                    Button(ui.testing ? "Cancelar teste" : "Testar tradução") {
+                        if ui.testing { ui.cancelTest() } else { ui.test(preferences.translationMode) }
+                    }
+                    if ui.testing { ProgressView().controlSize(.small) }
+                    Text(ui.sample.isEmpty ? "Usa “\(TranslationInput.example.label)” sem alterar seu progresso." : ui.sample)
+                        .font(.callout).fixedSize(horizontal: false, vertical: true)
+                }
+                .id(preferences.translationMode)
+                .onDisappear { ui.cancelTest() }
+            }
         }
     }
 
@@ -207,6 +305,8 @@ private extension Origin {
     var label: String {
         switch self {
         case .application: return "Pacote do app"
+        case .bundled: return "Vocabulário do app no Hangul"
+        case .intelligence: return "Apple Intelligence no Mac"
         case .system: return "Pacote do macOS"
         case .common: return "Vocabulário básico"
         case .onDevice: return "Tradução no Mac"

@@ -2,6 +2,19 @@ import AppKit
 import HangulCore
 
 enum Pointer {
+    static var desktop: CGRect? {
+        guard let primary = NSScreen.screens.first else { return nil }
+        return NSScreen.screens.reduce(CGRect.null) {
+            $0.union(Geometry.flip($1.frame, primaryTop: primary.frame.maxY))
+        }
+    }
+
+    // The aggregate idle counter never exposes a key, character or event.
+    static var idleTime: TimeInterval {
+        guard let any = CGEventType(rawValue: UInt32.max) else { return 0 }
+        return CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: any)
+    }
+
     static func location() -> CGPoint? {
         guard let top = NSScreen.screens.first?.frame.maxY else { return nil }
         let point = NSEvent.mouseLocation
