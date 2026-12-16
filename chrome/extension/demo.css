@@ -1,0 +1,33 @@
+main { max-width: 1080px; margin: 44px auto 90px; padding: 0 28px; display: grid; grid-template-columns: minmax(0,1fr) 275px; gap: 52px; align-items: start; }
+.guide { grid-column: 2; grid-row: 1; position: sticky; top: 22px; background: white; border: 1px solid var(--line); border-radius: 17px; padding: 22px; }
+h1 { font-weight: 680; font-size: 18px; letter-spacing: -.45px; }
+.guide p { font-size: 14px; color: var(--sub); margin: 11px 0 19px; }
+.guide p.note { font-size: 13px; margin: 12px 0 0; }
+.guide button { width: 100%; margin-bottom: 21px; }
+.controls { display: grid; grid-template-columns: 1fr auto; align-items: center; font-size: 14px; font-weight: 600; }
+output { grid-column: 2; grid-row: 1; color: var(--sea); }
+input[type=range] { grid-column: 1/-1; margin: 10px 0 18px; width: 100%; padding: 0; }
+.key { border-top: 1px solid var(--line); padding-top: 14px; font-size: 13px; display: flex; flex-wrap: wrap; gap: 9px 14px; line-height: 1.65; }
+.key span { text-decoration: underline 2px #16ac8c; text-underline-offset: 4px; }
+.key span:nth-child(2) { text-decoration-style: dotted; }
+.key span:nth-child(3) { text-decoration-color: #db9a2b; }
+article { grid-row: 1; }
+article header { font-size: 13px; color: var(--sea); }
+article header strong { font-size: 12px; text-transform: uppercase; letter-spacing: 1.45px; }
+article nav { display: flex; align-items: center; gap: 3px; }
+article nav a { padding: 5px 10px; color: var(--sub); }
+article nav a[aria-current] { background: var(--wash); color: var(--sea); border-radius: 8px; font-weight: 600; }
+h2 { font: 500 clamp(35px,4vw,57px)/1.16 Georgia, serif; margin: 12px 0 24px; letter-spacing: -1.7px; }
+.scenery { overflow: hidden; margin-bottom: 28px; border-radius: 14px; }
+.scenery svg { display: block; width: 100%; height: auto; stroke: none; }
+.story { font: 20px/1.76 Georgia, "Apple SD Gothic Neo", serif; color: #213c4c; }
+.story p + p { margin-top: 20px; }
+@media(max-width:800px) {
+  main { display: block; margin-top: 20px; padding: 0 16px; }
+  .guide { position: static; margin-bottom: 28px; }
+  .guide p { margin: 6px 0 10px; }
+  .guide .note, .guide .key { display: none; }
+  .guide button { margin-bottom: 0; width: auto; }
+  article header { flex-wrap: wrap; }
+  .story { font-size: 18px; }
+}

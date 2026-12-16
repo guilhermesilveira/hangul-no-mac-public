@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Hangul na Web</title>
+  <link rel="stylesheet" href="ui.css">
+  <link rel="stylesheet" href="popup.css">
+  <script src="engine.js" defer></script>
+  <script src="popup.js" defer></script>
+</head>
+<body>
+  <header class="spread">
+    <h1 class="brand"><img src="icons/128.png" alt="">Hangul na Web</h1>
+    <label class="switch"><span id="state">Ativo</span><input id="enabled" type="checkbox" aria-label="Ativar em todos os sites"><i></i></label>
+  </header>
+  <main>
+    <section class="pace">
+      <label for="density">Palavras novas por página</label>
+      <div class="pace-value">
+        <output for="density" id="amount">5%</output>
+        <span id="ratio"></span>
+      </div>
+      <div class="range">
+        <button aria-label="Diminuir porcentagem" id="minus">−</button>
+        <input type="range" min="0" max="100" value="5" step="1" id="density">
+        <button aria-label="Aumentar porcentagem" id="plus">+</button>
+      </div>
+      <p>As aprendidas aparecem sempre em coreano.</p>
+    </section>
+    <section class="site spread">
+      <div>
+        <h2 id="host">Nesta página</h2>
+        <p id="tab-info" class="muted">Conferindo a página…</p>
+      </div>
+      <button id="pause" class="link" hidden>Pausar aqui</button>
+    </section>
+    <section id="selection" hidden>
+      <p class="muted" id="selected-lang">Palavra selecionada</p>
+      <div class="spread"><strong id="selected-word"></strong><span lang="ko" id="selected-ko"></span></div>
+      <button class="button" id="save-selection"></button>
+    </section>
+    <section class="hints" id="hints">
+      <div>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 4 5 16 3-7 7-3zM14 14l5 5"/></svg>
+        <p>Passe o mouse por <b>meio segundo</b> para marcar como aprendida.</p>
+      </div>
+      <div>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="2" width="14" height="20" rx="7"/><path d="M12 2v7M5 10h14"/></svg>
+        <p><b>Clique</b> para ver o original. Clique de novo para voltar ao coreano.</p>
+      </div>
+      <div>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>
+        <p id="passive"></p>
+      </div>
+    </section>
+    <a class="library spread" href="library.html" target="_blank" rel="noopener">
+      <span>Minhas palavras</span>
+      <span class="row"><span class="badge" id="total"></span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></span>
+    </a>
+    <p role="alert" id="error" class="error" hidden></p>
+  </main>
+  <footer class="spread">
+    <a href="demo.html" target="_blank" rel="noopener" class="link">Testar em uma leitura</a>
+    <a href="library.html#ajustes" target="_blank" rel="noopener" class="row">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h5m4 0h9M3 17h9m4 0h5"/><circle cx="10" cy="7" r="2.5"/><circle cx="14" cy="17" r="2.5"/></svg>
+      Ajustes</a>
+  </footer>
+</body>
+</html>

@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Minhas palavras · Hangul na Web</title>
+  <link rel="icon" href="icons/48.png">
+  <link rel="stylesheet" href="ui.css">
+  <link rel="stylesheet" href="library.css">
+  <script src="words.js" defer></script>
+  <script src="engine.js" defer></script>
+  <script src="library.js" defer></script>
+</head>
+<body>
+  <header class="nav"><div class="spread">
+    <a class="brand" href="library.html"><img src="icons/128.png" alt="">Hangul na Web</a>
+    <nav class="row"><a href="demo.html">Testar leitura</a><a id="nav" href="#ajustes">Ajustes</a></nav>
+  </div></header>
+  <main>
+    <section id="library">
+      <div class="intro spread">
+        <div><h1>Minhas palavras</h1><p id="summary" class="muted"></p></div>
+        <button id="new" class="button">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M12 5v14"/></svg>
+          Adicionar palavra
+        </button>
+      </div>
+      <div class="toolbar spread">
+        <div class="filters" role="group" aria-label="Filtrar palavras">
+          <button data-view="progress">Em estudo</button>
+          <button data-view="learned">Aprendidas</button>
+          <button data-view="added">Adicionadas</button>
+          <button data-view="all">Dicionário</button>
+        </div>
+        <label class="search">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
+          <input id="query" type="search" placeholder="Buscar em PT, EN ou 한국어" aria-label="Buscar no vocabulário">
+        </label>
+      </div>
+      <div class="list">
+        <div id="columns" class="columns"><span>Coreano</span><span>Original</span><span>Progresso</span><span></span></div>
+        <ul id="items"></ul>
+        <div id="empty" hidden>
+          <div class="mark" lang="ko">한</div>
+          <h2 id="empty-title"></h2><p class="muted" id="empty-text"></p>
+          <button class="light-button" id="empty-action">Explorar dicionário</button>
+        </div>
+      </div>
+      <div class="spread pagination">
+        <span id="count" class="muted" role="status"></span>
+        <div class="row"><button class="light-button" id="prev">Anterior</button><button class="light-button" id="next">Próxima</button></div>
+      </div>
+    </section>
+    <section id="settings" hidden>
+      <h1>Ajustes de leitura</h1>
+      <p class="muted">Valem para este perfil do Chrome. O idioma de estudo é o coreano.</p>
+      <div class="panel">
+        <div class="pref">
+          <div><h2>Tradução na página</h2><p>Desligue para voltar ao texto original em todas as abas.</p></div>
+          <label class="switch"><input type="checkbox" id="enabled" aria-label="Trocar palavras em todos os sites"><i></i></label>
+        </div>
+        <div class="pref">
+          <div><h2>Idioma da página</h2><p>Use um idioma fixo se o site indicar a língua errada.</p></div>
+          <select id="source" aria-label="Idioma da página"><option value="auto">Detectar</option><option value="pt">Português</option><option value="en">Inglês</option></select>
+        </div>
+        <div class="pref">
+          <div><h2>Palavras novas por página</h2><p>As aprendidas ficam fora desse percentual. Use 0% para rever só as que já sabe.</p></div>
+          <label class="row"><input id="density" type="number" min="0" max="100" step="1" aria-label="Percentual de palavras novas">%</label>
+        </div>
+        <div class="pref">
+          <div><h2>Aprender pela leitura</h2><p>Uma aparição vale 5 pontos após 2 segundos na aba ativa. Uma vez por palavra por página. Passar o mouse marca como aprendida na hora.</p></div>
+          <select id="encounters" aria-label="Aprender pela leitura"><option value="20">20 aparições</option><option value="4">4 aparições</option><option value="0">Só com o mouse</option></select>
+        </div>
+      </div>
+      <h2 class="section-title">Sites pausados</h2>
+      <div class="panel" id="sites"></div>
+      <h2 class="section-title">Seus dados</h2>
+      <div class="panel">
+        <div class="pref">
+          <div><h2>Levar para outro computador</h2><p>O backup inclui o progresso e suas traduções. Ao importar, vale a maior pontuação de cada palavra.</p></div>
+          <div class="row"><button id="export" class="light-button">Exportar</button><button id="import" class="light-button">Importar</button></div>
+          <input type="file" id="file" accept="application/json,.json" hidden>
+        </div>
+        <div class="pref">
+          <div><h2>Zerar progresso</h2><p>Mantém os ajustes e as palavras adicionadas.</p></div>
+          <button id="reset" class="danger">Recomeçar</button>
+        </div>
+      </div>
+      <p class="privacy muted">A extensão guarda os pontos, as palavras adicionadas e suas preferências localmente. Só lembra o nome de um site quando você o pausa. Não salva textos nem o histórico de páginas.</p>
+    </section>
+    <p id="feedback" role="status" hidden></p>
+  </main>
+  <dialog id="dialog">
+    <form id="add">
+      <div class="spread"><h2>Adicionar palavra</h2><button type="button" id="cancel" aria-label="Fechar">×</button></div>
+      <p class="muted">Você também pode selecionar uma palavra em uma página e abrir a extensão para trazê-la aqui.</p>
+      <div class="fields">
+        <label>Idioma<select id="language"><option value="pt">Português</option><option value="en">Inglês</option></select></label>
+        <label>Original<input id="word" placeholder="Ex. girassol" autocomplete="off" maxlength="40" required></label>
+      </div>
+      <label>Coreano<input id="ko" lang="ko" placeholder="해바라기" autocomplete="off" maxlength="32" required></label>
+      <button type="button" class="link" id="suggest">Sugerir com o tradutor do Chrome</button>
+      <p class="small muted" id="support">O Chrome pode baixar um pacote de idiomas. Somente a palavra digitada é usada no aparelho.</p>
+      <label class="row check"><input type="checkbox" id="learned" checked>Já sei essa palavra. Mostrar sempre em coreano.</label>
+      <p id="add-error" class="error" role="alert" hidden></p>
+      <button class="button" type="submit">Salvar palavra</button>
+    </form>
+  </dialog>
+</body>
+</html>

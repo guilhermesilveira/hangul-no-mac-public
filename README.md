@@ -1,5 +1,9 @@
 # Hangul no Mac · 한
 
+**Quer aprender lendo no Chrome?** O [Hangul na Web](chrome/README.md) troca palavras dentro do texto de páginas em português e inglês. Começa com 5% de vocabulário novo, além das palavras aprendidas. Clique para conferir o original. A extensão funciona sozinha, sem instalar o app do Mac. [Baixar a extensão para Chrome (ZIP)](https://github.com/guilhermesilveira/hangul-no-mac-public/releases/download/chrome-v0.1.0/Hangul-na-Web-0.1.0.zip).
+
+## Aplicativo para macOS
+
 Aprenda coreano nos menus, botões, abas e barras de ferramentas que já usa. O Mac continua no idioma original. O Hangul consulta os recursos de idioma do aplicativo em primeiro plano e sugere uma tradução perto do controle.
 
 No Notas, por exemplo, o mesmo **Buscar** pode corresponder a **찾기** no menu ou **검색** em um botão. O Hangul cruza o rótulo completo com o tipo do controle e seu identificador de Acessibilidade, quando disponível. Se ainda houver duas respostas igualmente plausíveis, deixa o original visível.

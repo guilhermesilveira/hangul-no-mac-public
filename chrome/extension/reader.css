@@ -1,0 +1,36 @@
+/* Scoped to the real substituted words. Keep line height and the site's palette. */
+span.hnw-word[data-hnw] {
+  all: unset !important;
+  display: inline !important;
+  font: inherit !important;
+  color: inherit !important;
+  line-height: inherit !important;
+  text-transform: none !important;
+  letter-spacing: normal !important;
+  white-space: nowrap !important;
+  cursor: pointer !important;
+  border-radius: .2em !important;
+  text-decoration-skip-ink: none !important;
+  text-decoration-line: underline !important;
+  text-underline-offset: .19em !important;
+  text-decoration-thickness: .09em !important;
+  text-decoration-color: #16ac8c !important;
+  background-color: rgb(25 189 152 / 12%) !important;
+  box-decoration-break: clone !important;
+}
+span.hnw-word[data-hnw="known"] {
+  text-decoration-style: dotted !important;
+  text-decoration-color: rgb(23 159 136 / 65%) !important;
+  background-color: transparent !important;
+}
+span.hnw-word[data-hnw="original"] {
+  background-color: rgb(224 157 44 / 18%) !important;
+  text-decoration-color: #db9a2b !important;
+}
+span.hnw-word[data-hnw]:hover,
+span.hnw-word[data-hnw]:focus-visible {
+  background-color: rgb(25 189 152 / 23%) !important;
+  outline: .09em solid #12977c !important;
+  outline-offset: .1em !important;
+}
+span.hnw-word[data-hnw="original"]:hover { background-color: rgb(224 157 44 / 26%) !important; }

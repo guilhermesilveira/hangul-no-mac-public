@@ -1,0 +1,39 @@
+body { width: 364px; background: white; font-size: 13px; }
+header { padding: 19px 19px 16px; }
+main { padding: 0 16px; }
+.pace {
+  background: radial-gradient(ellipse at 97% 30%, #1f5564, transparent 60%), var(--navy);
+  color: white; padding: 18px 18px 15px; border-radius: 17px;
+}
+.pace label { color: #dceced; font-weight: 520; }
+.pace-value { display: flex; align-items: center; gap: 15px; margin: 4px 0 10px; }
+output { font-size: 42px; line-height: 1.1; font-weight: 680; letter-spacing: -2px; font-variant-numeric: tabular-nums; }
+.pace-value span { font-size: 13px; line-height: 1.3; color: var(--mint); max-width: 140px; }
+.pace p { color: #dceced; margin-top: 11px; font-size: 12px; }
+.range { display: flex; gap: 15px; align-items: center; }
+.range button { border-radius: 50%; height: 26px; width: 26px; flex: none; background: #ffffff18; color: white; font: 18px/24px system-ui; }
+.range button:hover:not(:disabled) { background: #ffffff38; }
+.range :focus-visible { outline-color: white; }
+#density { margin: 0; appearance: none; flex: 1; padding: 0; height: 20px; background: transparent; border: none; }
+#density::-webkit-slider-runnable-track { border-radius: 6px; height: 5px; background: linear-gradient(90deg, var(--mint) var(--pct), #ffffff42 var(--pct)); }
+#density::-webkit-slider-thumb { appearance: none; width: 16px; height: 16px; border-radius: 50%; background: var(--mint); margin-top: -5.5px; border: 2px solid white; }
+.site { margin: 0 3px; padding: 16px 0 14px; border-bottom: 1px solid var(--line); }
+.site > div { min-width: 0; }
+.site h2 { font-size: 14px; font-weight: 650; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+.site p { margin-top: 2px; line-height: 1.4; }
+.site button { flex: none; }
+#selection { padding: 12px 3px 16px; }
+#selection .spread { padding: 4px 0 10px; font-size: 19px; overflow-wrap: anywhere; }
+#selected-ko { color: var(--sea); }
+#save-selection { width: 100%; }
+.hints { display: grid; gap: 11px; padding: 15px 3px; }
+.hints div { display: flex; gap: 12px; color: #334f62; line-height: 1.4; }
+.hints b { font-weight: 620; color: var(--ink); }
+.hints svg { margin-top: 1px; color: var(--sea); }
+.library { border-radius: 11px; font-size: 14px; font-weight: 630; padding: 12px; background: var(--paper); border: 1px solid var(--line); }
+.library .row { gap: 4px; }
+.library svg { width: 16px; }
+footer { margin: 0 18px; padding: 15px 2px 17px; }
+footer svg { width: 16px; }
+footer .row { gap: 5px; font-weight: 550; }
+.error { margin-top: 6px; }
