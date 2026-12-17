@@ -100,7 +100,10 @@ test('Learned words appear everywhere and consume none of the 5% allowance', () 
     const set = new H.Planner(density).pick([block], new Map([['casa',100]]));
     const hits = [...set];
     assert.equal(hits.filter(x => x.id === 'casa').length, 12);
-    assert.equal(hits.length, Math.min(100, 12 + density));
+    assert.equal(hits.length, 12 + 11 * Math.min(8,density));
+    for (const id of new Set(hits.map(h=>h.id))) {
+      assert.equal(hits.filter(h=>h.id===id).length,block.hits.filter(h=>h.id===id).length);
+    }
     if (density === 5) assert.equal(new Set(hits.map(h => h.id)).size, 6);
   }
 });
@@ -109,27 +112,46 @@ test('Bookkeeping is shared by adjacent fragments, even with repeated markup', (
   const planner = new H.Planner(5);
   let n = 0;
   for (let i = 0; i < 100; i++) n += planner.pick([analyze('livro')], new Map()).size;
-  assert.equal(n, 5);
+  assert.equal(n,100);
+  assert.equal(planner.fresh.size,1);
   const sparse = new H.Planner(5);
   sparse.pick([analyze('zzzzz '.repeat(2000))], new Map());
   assert(sparse.pick([analyze('casa livro dia sol lua')], new Map()).size <= 1);
   const grouped = new H.Planner(5);
-  assert.equal(grouped.pick(Array.from({length:100},()=>analyze('livro')),new Map()).size, 5);
+  assert.equal(grouped.pick(Array.from({length:100},()=>analyze('livro')),new Map()).size,100);
 });
 
-test('Proportions stay bounded with unknown words and partial progress on a long article', () => {
+test('New choices scale with reading volume. Reviews repeat without consuming new choices', () => {
   for (const target of [1,5,17,23,50,100]) {
     const planner = new H.Planner(target);
-    let total = 0, chosen = 0;
+    const scores = new Map([['casa',100],['dia',25]]);
+    let chosen = 0;
     for (let i = 0; i < 100; i++) {
-      const portion = analyze('casa casa livro dia zzz escola mar tempo minuto café '.repeat(1 + i%9));
-      const chosenHere = [...planner.pick([portion], new Map([['casa',100],['dia',25]]))];
-      assert.equal(chosenHere.filter(h=>h.id==='casa').length, 2 * (1 + i % 9));
-      total += portion.size;
-      chosen += chosenHere.filter(h=>h.id!=='casa').length;
+      const terms = ['casa','casa','dia','dia',...Array.from({length:5},(_,j)=>i+'-'+j)];
+      const portion = {size:10,hits:terms.map((id,index)=>({id,index}))};
+      const selected = [...planner.pick([portion],scores)];
+      assert.equal(selected.filter(h=>h.id==='casa').length,2);
+      assert.equal(selected.filter(h=>h.id==='dia').length,2);
+      chosen += selected.filter(h=>!scores.has(h.id)).length;
     }
-    assert(Math.abs(chosen - total * Math.min(70, target) / 100) <= 1, target + '%');
+    assert.equal(chosen,10 * Math.min(target,50));
   }
+});
+
+test('A hover refills one distinct slot and repeats it without spending the next budget', () => {
+  const planner = new H.Planner(1,()=>0.3);
+  const block = analyze('casa casa livro livro dia dia gato gato');
+  const chosen = [...planner.pick([block],new Map())];
+  assert.equal(chosen.length,2);
+  const before = planner.credit;
+  const next = planner.refill(new Set(block.hits.map(H.studyKey)));
+  assert(next && next!==chosen[0].id);
+  assert.equal(planner.credit,before);
+  assert.equal(planner.pick([block],new Map([[chosen[0].id,100]])).size,4);
+  assert.equal(planner.refill(planner.used.keys()),undefined);
+  const onlyKnown = new H.Planner(0);
+  assert.equal(onlyKnown.pick([block],new Map([['livro',5],['dia',100]])).size,2);
+  assert.equal(onlyKnown.refill(['gato']),undefined);
 });
 
 test('Personal entries override only the chosen source and validate both sides', () => {
@@ -212,7 +234,8 @@ test('An expression uses one teaching slot even when it has multiple words', () 
   const block = analyze('data de envio, '.repeat(12) + 'livro dia cidade rua carro árvore flor gato '.repeat(11));
   const picked = [...new H.Planner(5).pick([block],new Map([['data de envio',100]]))];
   assert.equal(block.size,100);
-  assert.equal(picked.length,17);
+  assert.equal(picked.length,67);
+  assert.equal(new Set(picked.map(h=>h.id)).size,6);
   assert.equal(picked.filter(p=>p.ko==='발송일').length,12);
   assert(!picked.some(p=>['envio','data','enviar'].includes(p.id)));
 });

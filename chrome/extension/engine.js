@@ -49,12 +49,18 @@ const HN = (() => {
 
   // Keep the original score keys and serialized "ko" value for older backups.
   const phrase = /^[\p{L}\p{M}]+(?:[ ’'-][\p{L}\p{M}]+){0,5}$/u;
+  const script = { ko: /[가-힣]/u, ja: /[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}]/u, zh: /\p{sc=Han}/u,
+    ru: /\p{sc=Cyrillic}/u, ar: /\p{sc=Arabic}/u, hi: /\p{sc=Devanagari}/u };
+  const targetScript = (target, text) => (script[target] || /\p{sc=Latin}/u).test(text);
   function validTranslation(target, text) {
     if (typeof text !== 'string' || !isLang(target) || text.length > 64) return false;
     if (target === 'ko') return korean.test(text) && text.length <= 32;
-    const script = { ja: /[\p{sc=Han}\p{sc=Katakana}\p{sc=Hiragana}]/u, zh: /\p{sc=Han}/u,
-      ru: /\p{sc=Cyrillic}/u, ar: /\p{sc=Arabic}/u, hi: /\p{sc=Devanagari}/u };
-    return phrase.test(text) && (script[target] || /\p{sc=Latin}/u).test(text);
+    return phrase.test(text) && targetScript(target,text);
+  }
+  function validSentence(target, text, original) {
+    return isLang(target) && typeof text === 'string' && text.length <= 720 &&
+      !/[\p{Cc}\p{Cf}<>｜@]|https?:\/\/|www\./iu.test(text) &&
+      targetScript(target,text) && termKey(text) !== termKey(original);
   }
 
   function personal(lang, text, translation, target = 'ko') {
@@ -363,57 +369,80 @@ const HN = (() => {
     return personal(lang, word, '예') ? { word, lang } : null;
   }
 
-  // Carry fractional slots between nearby text nodes. A headline with five
-  // inline styles has the same budget as the equivalent single text node.
-  // Mastered words are free. Reviews share the new-word budget.
+  // Use a stable key before and after the server resolves a sense. Scores
+  // still belong to the resolved meaning, never to the spelling alone.
+  const studyKey = hit => !hit.remote ? hit.id :
+    hit.fallback?.id || '?' + hit.lang + ':' + termKey(hit.raw);
+
   class Planner {
     constructor(density, random = Math.random) {
       this.density = density;
       this.random = random;
       this.credit = 0;
-      this.chosen = 0;
       this.used = new Set();
+      this.fresh = new Set();
+      this.alternatives = new Map();
     }
 
+    choose(key) {
+      this.fresh.add(key);
+      this.used.add(key);
+    }
+
+    allowNewSense(key) {
+      if (this.fresh.has(key) || this.density === 100) return true;
+      if (!this.alternatives.has(key)) this.alternatives.set(key,this.random() * 100 < this.density);
+      return this.alternatives.get(key);
+    }
+
+    // One random draw per new term. The reader also applies the decision to
+    // earlier passages still on this page and later passages as they enter.
     pick(blocks, scores) {
-      const chosen = new Set(), candidates = [];
+      const candidates = new Map();
       let size = 0;
       for (const block of blocks) {
         for (const hit of block.hits) {
-          const progress = scores.get(hit.id) || 0;
-          if (progress === 100) chosen.add(hit);
-          else candidates.push({ hit, progress, pos: size + hit.index, tie: this.random() });
+          const key = studyKey(hit), progress = scores.get(hit.id) || 0;
+          if (progress === 100 || (this.density && progress)) this.used.add(key);
+          if (!this.density || this.used.has(key)) { candidates.delete(key); continue; }
+          if (!candidates.has(key)) candidates.set(key, { key, pos:size + hit.index, tie:this.random() });
         }
         size += block.size;
       }
-      if (!this.density || !size) return chosen;
-      this.credit += size * this.density / 100;
-      const slots = Math.min(candidates.length, Math.max(this.chosen ? 0 : 1, Math.round(this.credit)));
-      // Never accumulate a debt from whole sections without translations.
-      this.credit = Math.min(0.5, this.credit - slots);
-      if (!slots) return chosen;
-      const occupied = new Set(), picked = [];
-      const sorted = candidates.map(item => {
-        const band = Math.min(slots - 1, Math.floor(item.pos * slots / size));
-        const review = item.progress > 0;
-        const priority = (this.used.has(item.hit.id) ? 2 : 0) +
-          (review === ((band + this.chosen) % 3 === 2) ? 0 : 1);
-        return { ...item, priority, band };
-      }).sort((a, b) => a.priority - b.priority || a.tie - b.tie);
-      // First spread out across the passage. Then use remaining distinct
-      // words, finally repeated occurrences if the user requested a high %.
-      for (let pass = 0; pass < 3 && picked.length < slots; pass++) {
-        for (const item of sorted) {
-          if (picked.length === slots) break;
-          if (chosen.has(item.hit) || (!pass && occupied.has(item.band)) ||
-              (pass < 2 && this.used.has(item.hit.id))) continue;
-          chosen.add(item.hit);
-          this.used.add(item.hit.id);
-          picked.push(item);
-          occupied.add(item.band);
+      if (this.density && size) {
+        this.credit += size * this.density / 100;
+        const slots = Math.min(candidates.size, Math.max(this.fresh.size ? 0 : 1, Math.round(this.credit)));
+        this.credit = Math.min(0.5, this.credit - slots);
+        if (slots) {
+          const sorted = [...candidates.values()].sort((a,b) => a.tie - b.tie);
+          const occupied = new Set();
+          let left = slots;
+          for (const spread of [true, false]) for (const { key, pos } of sorted) {
+            if (!left) break;
+            const band = Math.floor(pos * slots / size);
+            if (this.used.has(key) || (spread && occupied.has(band))) continue;
+            occupied.add(band);
+            this.choose(key);
+            left--;
+          }
         }
       }
-      this.chosen += picked.length;
+      const selected = new Set();
+      for (const block of blocks) for (const hit of block.hits) {
+        if (this.used.has(studyKey(hit))) selected.add(hit);
+      }
+      return selected;
+    }
+
+    // Reservoir sampling treats each spelling/concept equally, regardless of
+    // how often it occurs. A refill does not change the next passage's budget.
+    refill(available) {
+      if (!this.density) return;
+      let chosen, n = 0;
+      for (const key of available) {
+        if (!this.used.has(key) && this.random() * ++n < 1) chosen = key;
+      }
+      if (chosen) this.choose(chosen);
       return chosen;
     }
   }
@@ -443,6 +472,6 @@ const HN = (() => {
     return reply;
   }
 
-  return Object.freeze({ defaults, settings, languages, isLang, tokenize, language, aiId, aiEntry, validTranslation, validHost, score, scoreKey, scoreTarget, advance, normalize, termKey, personal,
-    dictionary, read, analyze, selection, Planner, send, exposureMs, hoverMs });
+  return Object.freeze({ defaults, settings, languages, isLang, tokenize, language, aiId, aiEntry, validTranslation, validSentence, validHost, score, scoreKey, scoreTarget, advance, normalize, termKey, personal,
+    dictionary, read, analyze, selection, Planner, studyKey, send, exposureMs, hoverMs });
 })();

@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Hangul na Web",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Aprenda idiomas enquanto lê. Use o dicionário de coreano ou conecte seu servidor para traduzir palavras pelo contexto.",
   "minimum_chrome_version": "114",
   "incognito": "not_allowed",

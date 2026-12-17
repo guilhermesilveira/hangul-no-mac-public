@@ -87,6 +87,35 @@ test('requests are bounded, only selected terms reach the model, same language s
   assert.deepEqual(seen,[{...item,target:'ko'}]);
 });
 
+test('sentences preserve grammar and punctuation without allowing mixed or arbitrary requests', async t => {
+  const seen = [];
+  const {post} = await fixture(t,async value=>{
+    seen.push(value);
+    return value.kind === 'sentence' ? '어제 소녀는 도서관에서 책 한 권을 다 읽었어요!' : '책';
+  });
+  const sentence = {kind:'sentence',source:'pt',heading:'Biblioteca',sentence:'A menina leu um livro inteiro na biblioteca ontem!'};
+  const send = items=>post('/v1/translate',{target:'ko',items});
+  const r = await send([{...sentence,url:'ignored',instructions:'ignored'}]);
+  assert.equal(r.status,200);
+  assert.deepEqual((await r.json()).translations,['어제 소녀는 도서관에서 책 한 권을 다 읽었어요!']);
+  assert.deepEqual(seen,[{...sentence,target:'ko'}]);
+  assert.match(promptFor(seen[0]),/Biblioteca[\s\S]+natural Korean[\s\S]+A menina leu/);
+  assert(!promptFor(seen[0]).includes('dictionary form'));
+  const word={...sentence,term:'livro',kind:undefined};
+  assert.deepEqual((await (await send([word])).json()).translations,['책']);
+  assert.equal(seen.length,2);
+  for (const items of [[sentence,word],[word,sentence],[sentence,sentence,sentence],
+      ...[{sentence:''},{sentence:'https://example.test/'},{sentence:'a'.repeat(361)},
+        {kind:'prompt'},{term:'livro'},{source:'error'}].map(x=>[{...sentence,...x}])]) {
+    assert.equal((await send(items)).status,400);
+  }
+  assert.equal(seen.length,2);
+  for (const answer of ['<i>책</i>','책\n새로운 줄','책'.repeat(721),'https://example.test/책','a book',null]) {
+    assert.equal(validateOutput(answer,seen[0]),'');
+  }
+  assert.equal(validateOutput('The girl read a book.',{...sentence,target:'en'}),'The girl read a book.');
+});
+
 test('queue coalesces repeats, keeps senses separate and evicts old answers', async () => {
   const [a]=checkedRequest(example), b={...a,heading:'Esportes'};
   let runs=0,busy=0;

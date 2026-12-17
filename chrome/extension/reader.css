@@ -18,6 +18,11 @@ span.hnw-word[data-hnw] {
   background-color: rgb(25 189 152 / 12%) !important;
   box-decoration-break: clone !important;
 }
+span.hnw-word.hnw-sentence[data-hnw] {
+  white-space: normal !important;
+  overflow-wrap: anywhere !important;
+  unicode-bidi: isolate !important;
+}
 span.hnw-word[data-hnw="known"] {
   text-decoration-style: dotted !important;
   text-decoration-color: rgb(23 159 136 / 65%) !important;

@@ -1,8 +1,8 @@
 # Hangul na Web · 한
 
-Aprenda idiomas enquanto lê no Chrome. O dicionário local traduz do português e do inglês para o coreano. Um servidor opcional permite usar o contexto da página e escolher entre 16 idiomas de estudo. Na frase “Levei um livro para casa”, a extensão pode mostrar “Levei um **책** para casa”. A tradução ocupa o lugar da palavra na própria linha e fica ali até você pedir o original.
+Aprenda idiomas enquanto lê no Chrome. O dicionário local traduz do português e do inglês para o coreano. Um servidor opcional permite escolher entre 16 idiomas de estudo e traduz as frases que você já consegue ler por inteiro.
 
-**[Baixar Hangul na Web 0.3.0 para Chrome](https://github.com/guilhermesilveira/hangul-no-mac-public/releases/download/chrome-v0.3.0/Hangul-na-Web-0.3.0.zip)** · [Versão de teste e verificação SHA-256](https://github.com/guilhermesilveira/hangul-no-mac-public/releases/tag/chrome-v0.3.0)
+**[Baixar Hangul na Web 0.4.0 para Chrome](https://github.com/guilhermesilveira/hangul-no-mac-public/releases/download/chrome-v0.4.0/Hangul-na-Web-0.4.0.zip)** · [Versão de teste e verificação SHA-256](https://github.com/guilhermesilveira/hangul-no-mac-public/releases/tag/chrome-v0.4.0)
 
 ![Leitura em português com palavras em coreano, a palavra aprendida 거리 pontilhada e o original leite revelado após o clique.](docs/leitura.png)
 
@@ -14,7 +14,15 @@ Aprenda idiomas enquanto lê no Chrome. O dicionário local traduz do português
 4. Abra o menu de extensões, fixe **Hangul na Web** e clique em **Testar em uma leitura**. O texto de exemplo tem versões em português e em inglês. O progresso nele também conta.
 5. Recarregue as páginas que já estavam abertas. Em um site que quer ler sem mudanças, abra o ícone e clique em **Pausar aqui**.
 
-A extensão é independente do app de macOS. O modo local dispensa Acessibilidade, captura de tela, conta e chave de API. A versão de teste é distribuída pelo GitHub. Para atualizá-la, exporte o progresso, substitua os arquivos na mesma pasta, clique em **Recarregar** na ficha da extensão e recarregue as abas.
+A extensão é independente do app de macOS. O modo local dispensa Acessibilidade, captura de tela, conta e chave de API. A versão de teste é distribuída pelo GitHub.
+
+### Atualizar preservando o progresso
+
+1. Exporte uma cópia do progresso em **Ajustes**. Feche as abas da extensão.
+2. Substitua os arquivos na mesma pasta que o Chrome já usa. Mantenha `manifest.json` diretamente nessa pasta.
+3. Em `chrome://extensions`, clique na seta circular **Recarregar** do Hangul na Web. Confira a versão **0.4.0** e recarregue as páginas onde quer ler.
+
+Se aparecer **Ação desconhecida** ao abrir os Ajustes ou testar a conexão, o Chrome pode estar executando a versão antiga em segundo plano. Recarregue a extensão antes de tentar de novo. A tela nova também oferece um botão **Recarregar extensão** quando detecta essa situação. Evite remover a extensão, pois isso apaga o armazenamento local.
 
 ## Tradução por servidor
 
@@ -37,15 +45,23 @@ O contexto distingue, por exemplo, “partida” em uma final de futebol (**경�
 | --- | --- |
 | A palavra traduzida fica visível por 2 segundos contínuos | Ganha 5 pontos, uma vez por palavra por página. A aba precisa estar ativa e em foco. |
 | Você lê a palavra em 20 páginas | Ao atingir 100 pontos, ela passa a aparecer traduzida nas próximas leituras. |
-| Você deixa o mouse sobre a tradução por cerca de meio segundo | Ela vai direto a 100 pontos. O sublinhado verde fica pontilhado. |
+| Você deixa o mouse sobre a tradução por cerca de meio segundo | A palavra vai a 100 pontos em todas as ocorrências. Outra palavra disponível entra na hora, de preferência no trecho visível. |
 | Você clica na tradução | A grafia original aparece em âmbar até outro clique. Enter e espaço também alternam. Um clique rápido não marca a palavra como aprendida. |
 | Você seleciona uma palavra ou expressão no original e abre a extensão | Pode marcar **Já sei**, personalizar uma tradução existente ou cadastrar uma nova. |
 
-O padrão é **5% de palavras novas ou em estudo**, além das aprendidas. Em um trecho de 100 palavras com 12 ocorrências aprendidas e traduções suficientes, a meta é ver 17 traduzidas. O controle vai de 0% a 100%. Com 0% ficam só as aprendidas. Com 100% aparecem todas as ocorrências elegíveis. Não há limite diário.
+O padrão é **5% de palavras novas**. Em um trecho de 100 palavras, o leitor tenta sortear cinco termos diferentes, além dos que você conhece e dos que estão em estudo. Se “livro” for escolhido e aparecer seis vezes, as seis ocorrências mudam. As repetições ocupam uma só vaga. O leitor aplica a escolha também em parágrafos anteriores e nos que vão entrando na tela. Cada ocorrência é interpretada em seu próprio contexto.
 
-A extensão distribui as escolhas ao longo da leitura e dá preferência a palavras diferentes. Em trechos curtos, pode escolher uma primeira palavra mesmo quando o arredondamento daria zero. O número efetivo depende do vocabulário disponível e de como o site organiza o texto.
+A meta vai de 0% a 100%. Com 0% ficam só as aprendidas. Com 100% aparecem todas as ocorrências elegíveis. Em trechos curtos, o leitor pode escolher uma primeira palavra mesmo quando o arredondamento daria zero. Não há limite diário. A disponibilidade de traduções e as repetições influenciam quanto do texto aparece no outro idioma.
 
 Uma palavra repetida no mesmo artigo, escondida, encoberta no centro ou fora da tela não rende pontos extras. É preciso que pelo menos 80% da ocorrência esteja na área visível. Sair da aba interrompe a contagem dos 2 segundos. Recarregar a página ou navegar para outro artigo inicia uma nova oportunidade. Pular para outro parágrafo com uma âncora mantém a contagem da leitura atual.
+
+## Da palavra à frase
+
+Com o servidor conectado, a extensão pede uma tradução da frase inteira quando todas as palavras de estudo daquela frase chegam a 100 pontos. O modelo recebe a frase original e o contexto do título ou da seção. Assim pode ajustar ordem, concordância, partículas e tempo verbal. Artigos, preposições e outros elementos gramaticais que o leitor reconhece e não ensina separadamente acompanham a frase. Uma palavra desconhecida que não seja reconhecida como gramatical impede a troca.
+
+Por exemplo, em “A menina leu um livro”, você pode ver “A 소녀 읽다 um 책” enquanto estuda. Depois de aprender as três palavras, a frase pode virar **그 소녀는 책을 읽었다.** Clique para ler o original inteiro. Se você já revelou uma palavra, o leitor espera que volte à tradução para agrupar a frase.
+
+Cada frase do parágrafo avança separadamente. Uma frase longa demais, cortada por uma área protegida, com indícios de dados sensíveis ou sem uma resposta válida continua com as traduções individuais. A frase inteira nunca vira uma entrada no vocabulário ou no backup.
 
 ## Como o dicionário local usa o contexto
 
@@ -69,7 +85,7 @@ Para alguns termos ambíguos, o leitor consulta as palavras próximas, até cinc
 
 ## Minhas palavras
 
-- O dicionário local de coreano inclui 1.264 conceitos, com 3.004 formas em português e 2.515 em inglês. Formas relacionadas compartilham o progresso. Aprender **집** em “casa” também vale para “casas”, “house” e “home”.
+- O dicionário local de coreano inclui 1.264 conceitos, com 3.012 formas em português e 2.515 em inglês. Formas relacionadas compartilham o progresso. Aprender **집** em “casa” também vale para “casas”, “house” e “home”.
 - Em **Minhas palavras**, procure pelo original, pela tradução ou por um exemplo. **Já sei** antecipa o aprendizado e **Voltar a estudar** zera aquela palavra.
 - Para corrigir uma tradução, clique nela na página, selecione o texto revelado, abra o ícone da extensão e escolha **Personalizar tradução**. Selecionar só “envio” em “Data de envio” também recupera a expressão completa.
 - Em **Adicionar ao vocabulário**, informe até seis palavras e a tradução no idioma de estudo. A tradução pessoal tem prioridade para a mesma expressão no idioma escolhido. Dê preferência ao trecho específico. Assim, uma tradução para “cor da parede” mantém “parede” independente. Desmarque **Já sei** para estudá-la aos poucos.
@@ -87,7 +103,7 @@ Os menus do Chrome e de outros programas continuam no idioma do sistema. O leito
 
 Quando o servidor está ativo, ele recebe trechos do conteúdo de páginas habilitadas. A extensão não inclui URL de navegação, cookies, histórico nem a lista de palavras aprendidas na requisição. Mesmo assim, textos e títulos podem conter dados pessoais. Pause a leitura em sites sensíveis e use apenas um servidor em que você confie. O serviço e o proxy HTTPS podem processar esses dados.
 
-As traduções são de vocabulário. O dicionário local usa verbos em forma de dicionário. A ordem das palavras e a gramática continuam as da página. As regras locais cobrem sentidos e expressões conhecidos. Em outros casos, uma palavra ambígua ainda pode receber uma tradução inadequada. Clique para conferir o original ou cadastre uma tradução pessoal.
+Antes de completar a frase, o leitor conserva a ordem do texto original. Para verbos reconhecidos em coreano, ele tenta agrupar conjugações na forma de dicionário. As regras locais cobrem sentidos e expressões conhecidos. Em outros casos, uma palavra ambígua ainda pode receber uma tradução inadequada. Clique para conferir o original ou cadastre uma tradução pessoal.
 
 ## Desenvolvimento
 
@@ -105,6 +121,6 @@ npm run package
 
 O teste de navegador usa um perfil temporário e páginas sintéticas interceptadas localmente. A versão longa percorre 20 páginas com três ocorrências da mesma palavra em cada uma. Também confere que o original revelado e a tradução ao lado continuam visíveis por mais de 30 segundos. A suíte testa persistência após fechar e reabrir o navegador, foco, rolagem, texto encoberto, atalhos, navegação dinâmica, pausas e exportação. O teste curto começa os dois últimos passos com 90 pontos.
 
-A suíte de conexão usa respostas simuladas na camada de rede do Chrome, credenciais descartáveis e páginas fictícias. Ela verifica os pedidos enviados, a troca de idioma, os sentidos, a exportação e a persistência entre reinícios.
+A suíte de conexão usa respostas simuladas na camada de rede do Chrome, credenciais descartáveis e páginas fictícias. Ela verifica a atualização da extensão, os pedidos enviados, a troca de idioma, os sentidos, a reposição de termos, as frases completas, a revelação do original, a exportação e a persistência entre reinícios.
 
 O empacotamento requer `zip` e `unzip`. Ele seleciona os 22 arquivos da extensão e grava o ZIP e seu SHA-256 em `dist/` na raiz do repositório. Para testar uma cópia já extraída, use `FULL_EXPOSURES=1 node tests/browser.cjs /caminho/da/pasta`.

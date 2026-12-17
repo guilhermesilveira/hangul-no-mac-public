@@ -1,6 +1,6 @@
 {
   "name": "hangul-na-web",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": true,
   "description": "Aprenda idiomas durante a leitura com tradução contextual opcional.",
   "scripts": {

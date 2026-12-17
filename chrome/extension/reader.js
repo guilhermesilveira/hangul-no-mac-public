@@ -8,7 +8,7 @@
     'option', 'button', 'label', 'fieldset', 'datalist', 'a', 'area', 'nav', 'summary',
     'pre', 'code', 'kbd', 'samp', 'var', 'svg', 'math', 'canvas', 'audio', 'video', 'iframe',
     'object', 'embed', 'ruby', 'rt', '[hidden]', '[inert]', '[aria-hidden="true"]', '[aria-live]',
-    '[contenteditable]', '[translate="no"]', '.notranslate', '[data-hangul-skip]',
+    '[contenteditable]', '[translate="no"]', '.notranslate', '[data-hangul-skip]', '[data-private]', '[aria-private]',
     '[onclick]', '[onmousedown]', '[draggable="true"]', '[tabindex]:not([tabindex="-1"])',
     '[role="button"]', '[role="link"]', '[role="menu"]', '[role="menuitem"]', '[role="log"]',
     '[role="option"]', '[role="search"]', '[role="navigation"]', '[role="combobox"]',
@@ -73,6 +73,20 @@
     return parts;
   }
 
+  // Never promote a fragment cut off by a link, editor or skipped inline node.
+  function atEdge(node, side) {
+    for (let n=0; n<40; n++) {
+      if (node[side]) {
+        node = node[side];
+        if (node.nodeType === Node.COMMENT_NODE || (node.nodeType === Node.TEXT_NODE && !node.data.trim())) continue;
+        return node.tagName === 'BR';
+      }
+      if (!inline(node.parentElement)) return true;
+      node = node.parentElement;
+    }
+    return false;
+  }
+
   // First find parents of text nodes, in small batches. Text is tokenized only
   // near the viewport. A long article does not score anything below the fold.
   const near = new IntersectionObserver(entries => {
@@ -104,41 +118,172 @@
     }
     if (ready.size) schedule();
   });
-  function current(group) {
-    return running && generation === group.rev && page === route() &&
-      group.parts.every((part, i) => part.isConnected && part.data === group.data[i] &&
-        !owners.has(part) && part.parentElement === group.parents[i] && valid(group.parents[i]) &&
-        group.parents[i].checkVisibility({checkOpacity:true,checkVisibilityCSS:true}) &&
-        HNContext.norm(group.parents[i].closest('[lang]')?.lang) === group.hint);
-  }
-  function enqueue(block, selected) {
-    const { parts, text, hint } = block;
-    const group = { parts, hint, data:parts.map(p=>p.data), parents:parts.map(p=>p.parentElement),
-      rev:generation, done:[], left:0 };
-    const article = parts[0].parentElement.closest('article, [role="article"]') || document.body;
-    if (!titles.has(article)) titles.set(article,HNContext.title(article));
-    const heading = titles.get(article);
-    for (const hit of selected) {
-      if (!hit.remote) { group.done.push(hit); continue; }
-      if (state.scores.get(hit.id) === 100) hit.allowNewSense = planner.random() * 100 < state.prefs.density;
-      const item = HNContext.request(text,hit,heading);
-      if (!item) {
-        const local = HNContext.resolve(hit, '', state, true);
-        if (local) group.done.push(local);
-        continue;
+  // Only keep candidates from passages already encountered. Every spelling
+  // points to its outstanding occurrences, including earlier paragraphs.
+  const waiting = new Map(), visibleBlocks = new Set(), byParent = new Map();
+  const viewport = new IntersectionObserver(entries => {
+    if (!running) return;
+    for (const {target, isIntersecting} of entries) {
+      for (const block of byParent.get(target) || []) {
+        if (!isIntersecting) { visibleBlocks.delete(block); continue; }
+        visibleBlocks.add(block);
+        if (block.deferred.length) requests.push(...block.deferred.splice(0));
       }
-      group.left++;
-      requests.push({ group, hit, item });
     }
-    if (!group.left && group.done.length) render(parts,group.done);
+    pump();
+  });
+
+  function track(block) {
+    block.rev = generation;
+    block.group = new Set();
+    block.group.block = block;
+    block.deferred = [];
+    block.parent = block.parts[0].parentElement;
+    if (!byParent.has(block.parent)) {
+      byParent.set(block.parent,new Set());
+      viewport.observe(block.parent);
+    }
+    const siblings = byParent.get(block.parent);
+    if (state.prefs.remote || visibleBlocks.has(siblings.values().next().value)) visibleBlocks.add(block);
+    siblings.add(block);
+    let offset = 0;
+    for (const anchor of block.parts) {
+      const record = {anchor, parent:anchor.parentNode, original:anchor.data, prefix:anchor.data,
+        group:block.group, offset, cut:0, siblings:[]};
+      block.group.add(record);
+      records.add(record);
+      owners.set(anchor,record);
+      offset += anchor.length;
+    }
+    if (state.prefs.remote) {
+      block.leftEdge = atEdge(block.parts[0],'previousSibling');
+      block.rightEdge = atEdge(block.parts.at(-1),'nextSibling');
+      const article = block.parent.closest('article, [role="article"]') || document.body;
+      if (!titles.has(article)) titles.set(article,HNContext.title(article));
+      block.heading = titles.get(article);
+    }
+    for (const hit of block.hits) {
+      hit.block = block;
+      const key = HN.studyKey(hit);
+      if (!waiting.has(key)) waiting.set(key,new Set());
+      waiting.get(key).add(hit);
+    }
+  }
+
+  function untrack(block) {
+    if (block.removed) return;
+    block.removed = true;
+    visibleBlocks.delete(block);
+    const siblings = byParent.get(block.parent);
+    if (siblings && siblings.delete(block) && !siblings.size) {
+      byParent.delete(block.parent);
+      viewport.unobserve(block.parent);
+    }
+    for (const hit of block.hits) {
+      const key = HN.studyKey(hit), remaining = waiting.get(key);
+      if (remaining && remaining.delete(hit) && !remaining.size) waiting.delete(key);
+    }
+  }
+
+  function current(block) {
+    if (!running || block.removed || generation !== block.rev || page !== route()) return false;
+    for (const {anchor, prefix, parent} of block.group) {
+      if (anchor.data !== prefix || anchor.parentNode !== parent || !valid(parent) ||
+          (state.prefs.remote && (parent.closest('[aria-private], [data-private]') ||
+          !parent.checkVisibility({checkOpacity:true,checkVisibilityCSS:true}))) ||
+          HNContext.norm(parent.closest('[lang]')?.lang) !== block.hint) return false;
+    }
+    return true;
+  }
+
+  // A draw is shared across occurrences. Resolve the meaning of each use
+  // separately so the match and the departure in "partida" keep distinct IDs.
+  function activate(keys, attempts = 0) {
+    const changed = new Set(), jobs = [];
+    for (const key of keys) {
+      const occurrences = waiting.get(key);
+      if (!occurrences) continue;
+      waiting.delete(key);
+      for (const hit of occurrences) {
+        const {block} = hit;
+        if (block.removed) continue;
+        if (!hit.remote) {
+          hit.result = hit;
+        } else {
+          hit.allowNewSense = planner.allowNewSense(key);
+          const item = HNContext.request(block.text,hit,block.heading);
+          if (item) {
+            const job = {block,hit,item};
+            if (visibleBlocks.has(block)) jobs.push(job);
+            else block.deferred.push(job);
+            continue;
+          }
+          hit.result = HNContext.resolve(hit,'',state,true);
+        }
+        if (hit.result) changed.add(block);
+      }
+    }
+    if (attempts > 1 && !changed.size && jobs.length) {
+      const draw = {remaining:jobs.length, attempts:attempts - 1, shown:false};
+      for (const job of jobs) job.draw = draw;
+    }
+    if (attempts) requests.unshift(...jobs);
+    else requests.push(...jobs);
+    for (const block of changed) if (current(block)) render(block);
+    if (attempts > 1 && !jobs.length && !changed.size) refill(attempts - 1);
+    if (requests.length) pump();
+  }
+
+  function refill(attempts = 3) {
+    if (!running || !visible() || !state.prefs.density || !waiting.size) return;
+    const here = new Set();
+    for (const block of visibleBlocks) {
+      if (!current(block)) continue;
+      for (const hit of block.hits) {
+        const key = HN.studyKey(hit);
+        if (waiting.has(key)) here.add(key);
+      }
+    }
+    const next = planner.refill(here.size ? here : waiting.keys());
+    if (next) activate([next],attempts);
+  }
+
+  // Request the original sentence only once every resolved sense is known.
+  // The server receives neither a word list nor the learner's progress.
+  function promote(block) {
+    if (!state.prefs.remote || !block.hits.some(h=>h.result && state.scores.get(h.result.id) === 100)) return;
+    block.spans ??= HNContext.sentenceSpans(block.text,block.hits,block.lang,block.leftEdge,block.rightEdge);
+    for (const span of block.spans) {
+      if (span.queued) continue;
+      const item = HNContext.sentenceRequest(span,state.scores,block.heading);
+      if (!item) continue;
+      span.queued = true;
+      const job = {block,span,item};
+      if (visibleBlocks.has(block)) requests.push(job);
+      else block.deferred.push(job);
+    }
   }
 
   async function pump() {
     if (!running || sending || !visible() || !requests.length) return;
-    const batch = [];
-    while (requests.length && batch.length < 8) {
-      const job = requests.shift();
-      if (current(job.group)) batch.push(job);
+    // Identical context needs one response even if the page repeats a label.
+    // Group only within this batch. No long-lived cache of reading text.
+    const batch = [], items = [], positions = new Map();
+    while (requests.length && batch.length < 128) {
+      if (batch.length && !!batch[0].span !== !!requests[0].span) break;
+      const job = requests[0], key = JSON.stringify(job.item);
+      if (!positions.has(key) && items.length === (job.span ? 2 : 8)) break;
+      requests.shift();
+      if (job.block.removed) continue;
+      if (!visibleBlocks.has(job.block)) job.block.deferred.push(job);
+      else if (current(job.block)) {
+        if (!positions.has(key)) {
+          positions.set(key,items.length);
+          items.push(job.item);
+        }
+        job.position = positions.get(key);
+        batch.push(job);
+      }
     }
     if (!batch.length) { schedule(); return; }
     sending = true;
@@ -146,7 +291,7 @@
     const {target, remoteRevision:revision} = state.prefs;
     let answers;
     try {
-      const reply = await HN.send({ type:'translate', target, revision, items:batch.map(j=>j.item) });
+      const reply = await HN.send({ type:'translate', target, revision, items });
       if (rev !== generation) return;
       if (reply.inactive) {
         requests.unshift(...batch);
@@ -163,16 +308,25 @@
       if (rev === generation) sending = false;
     }
     if (rev !== generation || changedPage()) return;
-    for (let i = 0; i < batch.length; i++) {
-      const {group, hit} = batch[i];
-      if (!current(group)) continue;
-      const answer = HNContext.resolve(hit, answers?.[i], state, !answers);
-      if (answer) group.done.push(answer);
-      if (!--group.left && group.done.length) {
-        group.done.sort((a,b)=>a.start-b.start);
-        render(group.parts,group.done);
+    const changed = new Set();
+    for (const {block,hit,span,position,draw} of batch) {
+      if (!current(block)) continue;
+      if (span) {
+        const ko = answers?.[position];
+        if (HN.validSentence(target,ko,span.raw)) {
+          span.result = {ko,start:span.start,raw:span.raw,lang:span.lang,ids:span.terms.map(t=>t.result.id)};
+          changed.add(block);
+        }
+        continue;
+      }
+      hit.result = HNContext.resolve(hit, answers?.[position], state, !answers);
+      if (hit.result) changed.add(block);
+      if (draw) {
+        if (hit.result) draw.shown = true;
+        if (!--draw.remaining && !draw.shown && answers) refill(draw.attempts);
       }
     }
+    for (const block of changed) render(block);
     if (requests.length) pump();
     if (ready.size || scan.length) schedule();
   }
@@ -243,12 +397,9 @@
       if (++steps >= 128 || size >= 240 || performance.now() >= until) break;
     }
     if (blocks.length) {
-      const picked = planner.pick(blocks, state.scores);
-      for (const block of blocks) {
-        const hits = block.hits.filter(item => picked.has(item));
-        if (hits.some(h=>h.remote)) enqueue(block,hits);
-        else if (hits.length) render(block.parts, hits);
-      }
+      for (const block of blocks) if (block.hits.length) track(block);
+      const picked = planner.pick(blocks,state.scores);
+      activate(new Set(Array.from(picked,HN.studyKey)));
     }
     if (requests.length) pump();
     let done = 0;
@@ -259,69 +410,97 @@
     if (scan.length || ready.size) schedule();
   }
 
-  // A phrase gets a single interactive span where it starts. Consume the
-  // remaining characters in later text nodes without replacing the site's
-  // elements. Each node can be restored in place, including its whitespace.
-  function render(parts, hits) {
-    const group = new Set();
-    let offset = 0, taken = 0, i = 0;
-    for (const part of parts) {
-      const end = offset + part.length;
-      const cut = Math.max(0, Math.min(end, taken) - offset);
+  // Patch only the affected passage. Keep the original text nodes and
+  // existing interactive spans, including focus, click state and dwell time.
+  const retired = new WeakSet();
+  function render(block) {
+    promote(block);
+    const full = new Map();
+    for (const span of block.spans || []) {
+      if (!span.result || span.terms.some(t=>words.get(t.result.tag)?.original)) continue;
+      for (const term of span.terms) full.set(term,null);
+      full.set(span.terms[0],span.result);
+    }
+    const hits = block.hits.map(hit=>full.has(hit) ? full.get(hit) : hit.result).filter(Boolean);
+    let taken = 0, i = 0;
+    for (const record of block.group) {
+      const {offset,original} = record;
+      const end = offset + original.length;
+      const cut = Math.max(0,Math.min(end,taken) - offset);
       const local = [];
       while (i < hits.length && hits[i].start < end) {
         const hit = hits[i++];
-        local.push({ ...hit, start: hit.start - offset });
+        local.push(hit);
         taken = hit.start + hit.raw.length;
       }
-      renderPart(part, local, group, offset, cut);
-      offset = end;
+      renderPart(record,local,cut);
     }
   }
 
-  function renderPart(anchor, hits, group, offset, cut) {
-    const parent = anchor.parentNode;
-    if (!parent?.isConnected) return;
-    const original = anchor.data;
-    const prefix = original.slice(cut, hits[0]?.start ?? original.length);
-    const record = { anchor, parent, original, group, offset, cut, prefix, siblings: [] };
-    group.add(record);
-    const fragment = document.createDocumentFragment();
-    const add = node => {
-      owners.set(node, record);
-      record.siblings.push(node);
-      fragment.append(node);
-    };
-    for (let i = 0; i < hits.length; i++) {
-      const { id, raw, ko, lang, start } = hits[i];
-      const tag = document.createElement('span');
-      const info = { id, raw, ko, lang, start: offset + start, original: false };
-      words.set(tag, info);
-      tag.className = 'hnw-word';
-      tag.setAttribute('role', 'button');
-      tag.tabIndex = 0;
-      tag.lang = state.prefs.target;
-      tag.textContent = ko;
-      tag.setAttribute('aria-pressed', 'false');
-      paint(tag, info);
-      tag.addEventListener('pointermove', point);
-      tag.addEventListener('pointerleave', leave);
-      tag.addEventListener('pointerdown', leave);
-      tag.addEventListener('click', reveal);
-      tag.addEventListener('keydown', key);
-      add(tag);
-      const after = original.slice(start + raw.length, hits[i + 1]?.start ?? original.length);
-      if (after) add(document.createTextNode(after));
-      if (canCount(info)) exposure.observe(tag);
+  function makeTag(hit) {
+    const {id, raw, ko, lang, start} = hit;
+    const tag = document.createElement('span');
+    const info = {id, raw, ko, lang, start, ids:hit.ids, original:false};
+    words.set(tag,info);
+    tag.className = info.ids ? 'hnw-word hnw-sentence' : 'hnw-word';
+    tag.setAttribute('role','button');
+    tag.tabIndex = 0;
+    tag.lang = state.prefs.target;
+    tag.textContent = ko;
+    tag.setAttribute('aria-pressed','false');
+    paint(tag,info);
+    tag.addEventListener('pointermove',point);
+    tag.addEventListener('pointerleave',leave);
+    tag.addEventListener('pointerdown',leave);
+    tag.addEventListener('click',reveal);
+    tag.addEventListener('keydown',key);
+    if (canCount(info)) exposure.observe(tag);
+    return tag;
+  }
+
+  function removeNode(node,parent) {
+    owners.delete(node);
+    if (words.delete(node)) {
+      exposure.unobserve(node);
+      inView.delete(node);
+      if (node === hover) cancelHover();
     }
-    records.add(record);
-    owners.set(anchor, record);
-    if (prefix !== original) anchor.data = prefix;
-    if (fragment.firstChild) parent.insertBefore(fragment, anchor.nextSibling);
+    if (node.parentNode === parent) {
+      retired.add(node);
+      node.remove();
+    }
+  }
+
+  function renderPart(record,hits,cut) {
+    const {anchor,parent,offset,original} = record;
+    const prefix = original.slice(cut,hits.length ? hits[0].start - offset : original.length);
+    record.cut = cut;
+    record.prefix = prefix;
+    if (anchor.data !== prefix) anchor.data = prefix;
+    const next = [];
+    for (let i = 0; i < hits.length; i++) {
+      const hit = hits[i], end = hit.start - offset + hit.raw.length;
+      if (!hit.tag || !words.has(hit.tag)) hit.tag = makeTag(hit);
+      next.push(hit.tag);
+      const after = original.slice(end,i + 1 < hits.length ? hits[i+1].start - offset : original.length);
+      if (after) {
+        if (hit.after?.data !== after) hit.after = document.createTextNode(after);
+        next.push(hit.after);
+      }
+    }
+    const keep = new Set(next);
+    for (const node of record.siblings) if (!keep.has(node)) removeNode(node,parent);
+    record.siblings = next;
+    let last = anchor;
+    for (const node of next) {
+      owners.set(node,record);
+      if (last.nextSibling !== node) parent.insertBefore(node,last.nextSibling);
+      last = node;
+    }
   }
 
   function paint(tag, info) {
-    const learned = state.scores.get(info.id) === 100;
+    const learned = info.ids || state.scores.get(info.id) === 100;
     tag.dataset.hnw = info.original ? 'original' : learned ? 'known' : 'new';
     tag.setAttribute('aria-label', info.original
       ? info.raw + ' · Mostrar tradução'
@@ -337,19 +516,12 @@
 
   function restore(record) {
     if (!records.delete(record)) return;
+    untrack(record.group.block);
     const { anchor, parent, prefix, original, siblings } = record;
     owners.delete(anchor);
     visited.delete(anchor);
     if (original !== prefix && anchor.data === prefix) anchor.data = original;
-    for (const part of siblings) {
-      owners.delete(part);
-      if (words.delete(part)) {
-        exposure.unobserve(part);
-        inView.delete(part);
-        if (part === hover) cancelHover();
-      }
-      if (part.parentNode === parent) part.remove();
-    }
+    for (const part of siblings) removeNode(part,parent);
   }
 
   function cancelHover() {
@@ -367,14 +539,17 @@
   function point(event) {
     const tag = event.currentTarget, info = words.get(tag);
     if (hover === tag || !event.isTrusted || event.pointerType !== 'mouse' || event.buttons ||
-        !info || info.original || state.scores.get(info.id) === 100 || !visible()) return;
+        !info || info.ids || info.original || state.scores.get(info.id) === 100 || !visible()) return;
     cancelHover();
     hover = tag;
     dwellId = setTimeout(() => {
       if (hover !== tag || !tag.isConnected || !tag.matches(':hover') || !visible() ||
-          info.original || !window.getSelection()?.isCollapsed) return;
+          info.original || state.scores.get(info.id) === 100 || !window.getSelection()?.isCollapsed) return;
       credited.add(info.id);
-      saveScore([info.id], 'learn');
+      const rev = generation;
+      saveScore([info.id], 'learn').then(saved => {
+        if (saved && rev === generation && !changedPage()) refill();
+      });
     }, HN.hoverMs);
   }
 
@@ -400,10 +575,14 @@
     tag.setAttribute('aria-pressed', String(info.original));
     tag.textContent = info.original ? info.raw : info.ko;
     paint(tag, info);
+    if (!info.original && !info.ids) {
+      const block = owners.get(tag)?.group.block;
+      if (block?.spans?.some(s=>s.result) && current(block)) render(block);
+    }
   }
 
   function canCount(info) {
-    return state.prefs.encounters && !info.original && !credited.has(info.id) && state.scores.get(info.id) !== 100;
+    return state.prefs.encounters && !info.ids && !info.original && !credited.has(info.id) && state.scores.get(info.id) !== 100;
   }
 
   const exposure = new IntersectionObserver(entries => {
@@ -457,9 +636,10 @@
           for (const id of ids.slice(i)) credited.delete(id);
           for (const [tag, info] of words) if (canCount(info)) exposure.observe(tag);
           refreshActivity();
-          break;
+          return false;
         }
       }
+      return true;
     } catch {
       if (!chrome.runtime?.id) stop();
       else for (const id of ids) credited.delete(id);
@@ -528,6 +708,7 @@
       } else {
         if (owners.has(target)) continue;
         for (const node of mutation.removedNodes) {
+          if (retired.delete(node)) continue;
           const record = owners.get(node);
           if (record) discard(record, roots);
           else if (node.nodeType === Node.ELEMENT_NODE) {
@@ -564,6 +745,7 @@
     changes.disconnect();
     near.disconnect();
     onScreen.disconnect();
+    viewport.disconnect();
     generation++;
     requests.length = 0;
     titles = new WeakMap();
@@ -581,6 +763,9 @@
     pending = new WeakMap();
     visited = new WeakSet();
     for (const record of records) restore(record);
+    waiting.clear();
+    byParent.clear();
+    visibleBlocks.clear();
   }
 
   async function start() {
@@ -616,7 +801,7 @@
     changes.observe(document.documentElement, {
       childList: true, subtree: true, characterData: true, attributes: true,
       attributeFilter: ['lang', 'translate', 'hidden', 'inert', 'aria-hidden', 'contenteditable',
-        'role', 'aria-live', 'onclick', 'tabindex', 'data-hangul-skip']
+        'role', 'aria-live', 'onclick', 'tabindex', 'data-hangul-skip', 'data-private', 'aria-private']
     });
     if (!targetPage) scan.push(walk(document.body));
     schedule();
@@ -693,8 +878,27 @@
       if (value.oldValue === 100 && score < 100) rebuild = true;
       updated.add(id);
     }
-    if (rebuild) start();
-    else for (const [tag, info] of words) if (updated.has(info.id)) paint(tag, info);
+    if (rebuild) { start(); return; }
+    if (!running || !updated.size) return;
+    const learned = new Set(), keys = new Set();
+    for (const [tag, info] of words) if (updated.has(info.id)) {
+      paint(tag, info);
+      if (state.scores.get(info.id) === 100) learned.add(owners.get(tag).group.block);
+    }
+    // Also cover a word learned via the popup, a backup or another tab.
+    for (const id of updated) {
+      if (!state.scores.has(id) || (!state.prefs.density && state.scores.get(id) !== 100)) continue;
+      const ai = HN.aiEntry(id);
+      if (ai && ai.target !== state.prefs.target) continue;
+      const key = ai ? (state.prefs.target === 'ko' && state.index[ai.lang]?.get(ai.word)?.id) ||
+        '?' + ai.lang + ':' + ai.word : id;
+      if (waiting.has(key)) {
+        planner.used.add(key);
+        keys.add(key);
+      }
+    }
+    for (const block of learned) if (current(block)) promote(block);
+    activate(keys);
   }
 
   // When some words have already changed, native Selection offsets refer to
@@ -745,7 +949,7 @@
     if (start.group) {
       for (const record of start.group) for (const node of record.siblings) {
         const shown = words.get(node);
-        if (shown?.original && shown.start <= start.offset && end.offset <= shown.start + shown.raw.length) {
+        if (shown?.original && !shown.ids && shown.start <= start.offset && end.offset <= shown.start + shown.raw.length) {
           return { word:shown.raw, ko:shown.ko, id:shown.id, lang:shown.lang,
             known:state.scores.get(shown.id) === 100 };
         }
@@ -781,7 +985,8 @@
     if (message.type !== 'status') return;
     const found = new Set(), known = new Set();
     for (const info of words.values()) {
-      (state?.scores.get(info.id) === 100 ? known : found).add(info.id);
+      if (info.ids) for (const id of info.ids) known.add(id);
+      else (state?.scores.get(info.id) === 100 ? known : found).add(info.id);
     }
     reply({ host, running, targetPage, lastError, fresh: found.size, known: known.size });
   });

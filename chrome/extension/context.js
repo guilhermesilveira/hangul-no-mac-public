@@ -117,6 +117,78 @@ const HNContext = (() => {
         !term || term.length > 64 || !/^[\p{L}\p{M}]+(?:[ ’'-][\p{L}\p{M}]+){0,5}$/u.test(term)) return null;
     return {source:lang, term, sentence, heading};
   }
+
+  // A missing short word is not automatically grammar. In "eu li o livro",
+  // "li" must be learned; the reader does not teach "eu" and "o" separately.
+  // If a connector *is* a vocabulary hit (e.g. a personal entry), it counts.
+  const connectors = {
+    pt:'a o as os um uma uns umas e ou mas não eu me te ele ela eles elas nós nos vós se lhe lhes tu você vocês seu sua que de do da dos das em no na nas num numa à às ao aos por pelo pela pelos pelas para com sem sou é foi era são está estão ser',
+    en:'a an the i you he she it we they me him her us them my his its our your their at to in by on for of from and or but not that as with am is are was were be been being do does did will has had have',
+    es:'el la los las un una unos unas de del al en para por con y o a que se yo tú él ella es son',
+    fr:'le la les un une des du de à au aux en pour par avec et ou je tu il elle on est',
+    de:'der die das den dem des ein eine einen einem einer und oder mit von zu in im am auf ist',
+    it:'il la lo gli le un una di con da del e in a per è',
+    nl:'de het een en of in op van met is'
+  };
+  const grammar = new Map(Object.entries(connectors).map(([lang,s])=>[lang,new Set(s.split(' '))]));
+  const breakers = new Map();
+  function sentenceSpans(text, hits, lang, leftEdge = true, rightEdge = true) {
+    if (!hits.length || !Intl.Segmenter) return [];
+    const locale = HN.isLang(lang) ? lang : undefined;
+    if (!breakers.has(locale)) breakers.set(locale,new Intl.Segmenter(locale,{granularity:'sentence'}));
+    const spans = [];
+    let i = 0;
+    for (const {index,segment} of breakers.get(locale).segment(text)) {
+      const raw = segment.trim();
+      if (!raw || raw.length > 360 || /[<>｜#_\\=]/u.test(raw)) continue;
+      const start = index + segment.indexOf(raw), end = start + raw.length;
+      const terminal = /[.!?…؟।。！？][”’"'»)\]]*$/u.test(raw);
+      if ((!leftEdge && !index) || (!terminal && (!rightEdge || index + segment.length < text.length)) ||
+          sensitive.test(text.slice(Math.max(0,start-145),end+145))) continue;
+      while (i < hits.length && hits[i].start < start) i++;
+      const first = i;
+      while (i < hits.length && hits[i].start < end) i++;
+      if (first === i) continue;
+      const terms = hits.slice(first,i);
+      const source = locale || terms[0].lang;
+      const glue = grammar.get(source);
+      const covered = gap => {
+        for (const match of gap.matchAll(/[\p{L}\p{M}]+/gu)) if (!glue?.has(HN.termKey(match[0]))) return false;
+        return true;
+      };
+      let cursor = start;
+      const complete = terms.every(hit => {
+        if ((hit.lang !== source && hit.lang !== 'auto') || !covered(text.slice(cursor,hit.start))) return false;
+        cursor = hit.start + hit.raw.length;
+        return cursor <= end;
+      });
+      if (!complete || !covered(text.slice(cursor,end))) continue;
+      // A standalone label is already one translation unit.
+      if (terms.length === 1 && (!terminal || !/\p{L}/u.test(raw.replace(terms[0].raw,'')))) continue;
+      spans.push({start,raw,lang:source,terms});
+    }
+    return spans;
+  }
+
+  function sentenceRequest(span, scores, heading) {
+    if (!span.terms.every(hit=>hit.result && scores.get(hit.result.id) === 100)) return;
+    const sentence = clear(span.raw);
+    if (!sentence || sentence.length > 360 || sensitive.test(sentence)) return;
+    return {kind:'sentence',source:span.lang,sentence,heading};
+  }
+
+  // The model may translate "leu" as "책을 읽었다", duplicating the book
+  // beside it. Use the dictionary verb only for a matching predicate stem.
+  // Compare decomposed Hangul to recognize contractions such as 시 → 셨.
+  function sameVerb(fallback, answer) {
+    if (!fallback || !/(ar|er|ir)$/.test(fallback.id) || !/^[가-힣]+다$/.test(fallback.ko) ||
+        !/(다|요|어|아|기|는|음)$/.test(answer)) return false;
+    const verb = answer.split(' ').at(-1).normalize('NFD');
+    const stem = fallback.ko.slice(0,-1).normalize('NFD');
+    const contracted = stem.replace(/ᅵ$/u,'ᅧ').replace(/ᅩ$/u,'ᅪ').replace(/ᅮ$/u,'ᅯ').replace(/하$/u,'해');
+    return verb.startsWith(stem) || verb.startsWith(contracted);
+  }
+
   function resolve(hit, ko, state, unavailable = false) {
     const { prefs, scores } = state;
     if (unavailable) {
@@ -127,13 +199,21 @@ const HNContext = (() => {
     if (!HN.validTranslation(prefs.target, ko)) return null;
     // A common transliteration of Portuguese "banco" is not a Korean seat.
     if (prefs.target === 'ko' && hit.lang === 'pt' && HN.termKey(hit.raw) === 'banco' && ko === '벤코') return null;
-    const id = hit.fallback?.ko === ko ? hit.fallback.id : HN.aiId(prefs.target,hit.lang,hit.raw,ko);
+    const exact = HN.aiId(prefs.target,hit.lang,hit.raw,ko);
+    const local = hit.fallback?.ko === ko || (prefs.target === 'ko' && sameVerb(hit.fallback,ko));
+    let id = local ? hit.fallback.id : exact;
+    if (local) {
+      ko = hit.fallback.ko;
+      // Keep a stronger score earned before conjugations were grouped.
+      const previous = HN.aiEntry(hit.id);
+      if (previous && sameVerb(hit.fallback,previous.ko) && (scores.get(hit.id)||0) > (scores.get(id)||0)) id = hit.id;
+    }
     // An already familiar spelling can denote a new sense. This lookup
     // bypassed sampling, so only admit that sense at the configured density.
-    if (scores.get(hit.id) === 100 && scores.get(id) !== 100 &&
-        (!prefs.density || (prefs.density < 100 && !hit.allowNewSense))) return null;
+    if (!prefs.density && scores.get(id) !== 100) return null;
+    if (scores.get(hit.id) === 100 && !scores.has(id) && prefs.density < 100 && !hit.allowNewSense) return null;
     if (id.startsWith('!:') && !HN.aiEntry(id)) return null;
     return {id,lang:hit.lang,raw:hit.raw,start:hit.start,ko};
   }
-  return { block, title, request, resolve, norm, script };
+  return { block, title, request, resolve, norm, script, sentenceSpans, sentenceRequest };
 })();

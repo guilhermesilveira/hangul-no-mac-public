@@ -24,11 +24,20 @@ export function checkedRequest(body) {
   const { target, items } = body || {};
   if (typeof target !== 'string' || !Object.hasOwn(languages, target) ||
       !Array.isArray(items) || !items.length || items.length > 8) throw new RequestError(400);
+  const sentences = items[0]?.kind === 'sentence';
+  if (sentences && items.length > 2) throw new RequestError(400);
   return items.map(item => {
     const source = item?.source;
     if (typeof source !== 'string' || !(source === 'auto' || Object.hasOwn(languages, source))) throw new RequestError(400);
-    const term = checkText(item.term, 64), sentence = checkText(item.sentence, 360);
+    const sentence = checkText(item.sentence, 360);
     const heading = checkText(item.heading ?? '', 140);
+    if (sentences) {
+      if (item.kind !== 'sentence' || item.term !== undefined || !/\p{L}/u.test(sentence) ||
+          /@|https?:\/\/|www\./iu.test(sentence)) throw new RequestError(400);
+      return { kind:'sentence', source, target, sentence, heading };
+    }
+    if (item.kind !== undefined) throw new RequestError(400);
+    const term = checkText(item.term, 64);
     if (!sourceWords.test(term) || !normalize(sentence).includes(normalize(term))) throw new RequestError(400);
     return { source, target, term, sentence, heading };
   });
@@ -61,6 +70,13 @@ function koreanShippingSense(answer, {source, term, sentence = ''}) {
 
 export function validateOutput(raw, item) {
   const { target, term } = item;
+  if (item.kind === 'sentence') {
+    if (typeof raw !== 'string' || raw.length > 720) return '';
+    const answer = raw.trim().normalize('NFC');
+    if (/[\p{Cc}\p{Cf}<>｜@]|https?:\/\/|www\./iu.test(answer) ||
+        !(script[target] || /\p{sc=Latin}/u).test(answer) || normalize(answer) === normalize(item.sentence)) return '';
+    return answer;
+  }
   if (typeof raw !== 'string' || raw.length > 120 || /[\r\n]/.test(raw.trim())) return '';
   const answer = raw.trim().normalize('NFC').replace(/\s+/gu,' ').replace(/^[“"「]|[”"」。.]$/gu,'');
   if (!answer || answer.length > 64 || !sourceWords.test(answer) || normalize(answer) === normalize(term) ||
@@ -71,10 +87,16 @@ export function validateOutput(raw, item) {
 
 // Some Ollama imports of Hy-MT3 omit the user content from their chat template.
 // Use the model's native single-message format. Never append previous requests.
-export function promptFor({ heading, sentence, term, source, target }) {
+export function promptFor({ heading, sentence, term, source, target, kind }) {
   const context = [heading, sentence].filter(Boolean).join('\n');
   const from = source === 'auto' ? '' : languages[source] + ' ';
   const to = languages[target];
+  if (kind === 'sentence') {
+    const topic = heading ? heading + '\n\nThe above is context only. ' : '';
+    return '<｜hy_begin▁of▁sentence｜><｜hy_User｜>' + topic + 'Translate the following ' + from +
+      'sentence into natural ' + to + '. Only output the translated sentence, without any explanation:\n\n' +
+      sentence + '<｜hy_Assistant｜>';
+  }
   // Vocabulary needs the uninflected sense. Longer labels need the entire
   // phrase, e.g. a shipping date is not a deadline or a delivery date.
   const instruction = /\s/u.test(term)
@@ -93,7 +115,8 @@ export function ollama({ port = 11434, model = defaultModel, keepAlive = '30m' }
       method: 'POST', redirect: 'error', signal,
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ model, prompt: promptFor(item), raw: true, stream: false,
-        keep_alive: keepAlive, options: { temperature: 0, repeat_penalty: 1.05, num_ctx: 2048, num_predict: 36,
+        keep_alive: keepAlive, options: { temperature: 0, repeat_penalty: 1.05, num_ctx: 2048,
+          num_predict: item.kind === 'sentence' ? 384 : 36,
           stop: ['<｜hy_place▁holder▁no▁2｜>', '<｜hy_place▁holder▁no▁8｜>'] } })
     });
     if (!response.ok) { await response.body?.cancel(); throw new RequestError(503); }

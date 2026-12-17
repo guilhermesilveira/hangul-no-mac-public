@@ -80,7 +80,7 @@ const connection = (() => {
 
   async function info() {
     const saved = await credentials();
-    return { url: saved?.url || '', configured: !!saved };
+    return { url: saved?.url || '', configured: !!saved, protocol: 2 };
   }
 
   async function configure(message) {
@@ -107,12 +107,16 @@ const connection = (() => {
     return info();
   }
 
-  function safeItem(item, target) {
+  function safeItem(item, target, full) {
     if (!item || !(item.source === 'auto' || HN.isLang(item.source)) || item.source === target) return false;
-    for (const [key, limit] of [['term',64],['sentence',360],['heading',140]]) {
+    if (full ? item.kind !== 'sentence' || item.term !== undefined : item.kind !== undefined) return false;
+    const limits = [['sentence',360],['heading',140]];
+    if (!full) limits.push(['term',64]);
+    for (const [key, limit] of limits) {
       const s = item[key];
       if (typeof s !== 'string' || s.length > limit || /[<>\p{Cc}\p{Cf}｜@]|https?:\/\/|www\./iu.test(s)) return false;
     }
+    if (full) return /\p{L}/u.test(item.sentence);
     return HN.termKey(item.sentence).includes(HN.termKey(item.term)) &&
       /^[\p{L}\p{M}]+(?:[ ’'-][\p{L}\p{M}]+){0,5}$/u.test(item.term);
   }
@@ -130,12 +134,14 @@ const connection = (() => {
       if (!selected?.active) return { inactive: true };
     }
     const { target, items } = message;
-    if (!Array.isArray(items) || !items.length || items.length > 8 || items.some(x => !safeItem(x, target))) {
+    const full = items?.[0]?.kind === 'sentence';
+    if (!Array.isArray(items) || !items.length || items.length > (full ? 2 : 8) || items.some(x => !safeItem(x, target, full))) {
       throw new Error('Trecho inválido.');
     }
     // Explicit allowlist. A page cannot choose the destination, model, headers
     // or an arbitrary JSON payload.
-    const fields = items.map(({source,term,sentence,heading}) => ({source,term,sentence,heading}));
+    const fields = items.map(({source,term,sentence,heading}) => full ?
+      {kind:'sentence',source,sentence,heading} : {source,term,sentence,heading});
     if (!fromUI && Date.now() < retryAfter) throw new Error(failure);
     const config = await credentials();
     if (requestRevision !== revision) throw new Error('A conexão foi alterada.');
@@ -144,7 +150,7 @@ const connection = (() => {
       ({ translations } = await call(config, 'translate', {target, items:fields}));
       retryAfter = 0;
     } catch (error) {
-      if (requestRevision === revision) {
+      if (!full && requestRevision === revision) {
         retryAfter = Date.now() + 10000;
         failure = error.message;
       }
@@ -153,6 +159,7 @@ const connection = (() => {
     if (!Array.isArray(translations) || translations.length !== items.length) throw new Error('Resposta inválida.');
     const results = fields.map((item, i) => {
       const ko = translations[i];
+      if (full) return HN.validSentence(target,ko,item.sentence) ? ko : '';
       if (!HN.validTranslation(target, ko)) return '';
       const id = HN.aiId(target, item.source, item.term, ko);
       if (!HN.aiEntry(id)) return '';

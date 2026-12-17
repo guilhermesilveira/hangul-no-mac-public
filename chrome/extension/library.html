@@ -53,6 +53,12 @@
     </section>
     <section id="settings" hidden>
       <h1>Ajustes de leitura</h1>
+      <div id="update-reader" role="alert" class="panel" hidden>
+        <h2>O Chrome ainda está usando a versão anterior</h2>
+        <p>Recarregue a extensão e abra os Ajustes de novo. Seu progresso fica salvo. Depois, atualize as abas de leitura.</p>
+        <button type="button" class="button" id="reload-reader">Recarregar extensão</button>
+        <p class="muted">Você também pode abrir <code>chrome://extensions</code> e clicar em Recarregar no Hangul na Web.</p>
+      </div>
       <p class="muted">Valem para este perfil do Chrome. Seu progresso fica separado por idioma.</p>
       <div class="panel">
         <div class="pref">
@@ -68,11 +74,11 @@
           <select id="source" aria-label="Idioma da página"><option value="auto">Detectar</option><option value="pt">Português</option><option value="en">Inglês</option></select>
         </div>
         <div class="pref">
-          <div><h2>Palavras novas por página</h2><p>As aprendidas ficam fora desse percentual. Use 0% para rever só as que já sabe.</p></div>
+          <div><h2>Palavras novas por página</h2><p>Repetições, palavras em estudo e aprendidas ficam fora dessa meta. Com 0% aparecem só as aprendidas.</p></div>
           <label class="row"><input id="density" type="number" min="0" max="100" step="1" aria-label="Percentual de palavras novas">%</label>
         </div>
         <div class="pref">
-          <div><h2>Aprender pela leitura</h2><p>Uma aparição vale 5 pontos após 2 segundos na aba ativa. Uma vez por palavra por página. Passar o mouse marca como aprendida na hora.</p></div>
+          <div><h2>Aprender pela leitura</h2><p>Cada palavra vale 5 pontos por página após 2 segundos visível. Deixe o mouse sobre a tradução para aprendê-la e sortear outra na hora.</p></div>
           <select id="encounters" aria-label="Aprender pela leitura"><option value="20">20 aparições</option><option value="4">4 aparições</option><option value="0">Só com o mouse</option></select>
         </div>
       </div>
@@ -80,7 +86,7 @@
       <form id="connection" class="panel" autocomplete="off">
         <div class="pref">
           <div><h2 id="mode">Dicionário local</h2>
-            <p>O servidor traduz expressões pelo contexto e permite estudar outros idiomas. O modelo fica no servidor.</p>
+            <p>O servidor usa o contexto e traduz a frase inteira quando você já conhece todas as palavras. Clique na frase para ver o original.</p>
           </div>
           <button type="button" id="load-connection" class="light-button">Importar conexão</button>
           <input type="file" id="connection-file" accept=".json,application/json" hidden>
@@ -89,7 +95,7 @@
           <label>Endereço HTTPS<input id="server-url" type="url" placeholder="https://…" autocomplete="off" maxlength="512" spellcheck="false" required></label>
           <label>Token privado<input id="server-token" type="password" autocomplete="new-password" spellcheck="false" maxlength="192" placeholder="Cole o token"></label>
         </div>
-        <p class="disclosure">Ao conectar, você permite enviar ao servidor a expressão, um trecho curto, o título ou a seção e os idiomas nas páginas em que a leitura estiver ativa. Use apenas um servidor de confiança. URL e token ficam neste perfil e não entram no backup.</p>
+        <p class="disclosure">Nas páginas habilitadas, o servidor recebe as expressões, frases de até 360 caracteres, título ou seção e idiomas. Use apenas um servidor de confiança. URL e token ficam neste perfil e não entram no backup.</p>
         <div class="connection-actions row">
           <button class="button" id="connect" type="submit">Testar e conectar</button>
           <button type="button" id="disconnect" class="light-button" hidden>Pausar servidor</button>

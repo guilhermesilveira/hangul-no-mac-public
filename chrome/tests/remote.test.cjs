@@ -69,6 +69,11 @@ test('learning one meaning cannot silently promote another or transfer progress 
   assert.equal(match.id,'!:ko:pt:partida:경기');
   const data={[H.scoreKey(match.id)]:100};
   const review=state({density:0},data);
+  // An occurrence may have been staged before another tab taught this spelling.
+  assert.equal(C.resolve(find(block(),'partida'),'출발',review),null);
+  const planner=new H.Planner(5);
+  const allow=planner.allowNewSense('partida');
+  for(let i=0;i<30;i++)assert.equal(planner.allowNewSense('partida'),allow);
   const candidates=C.block(original,'pt',review,'pt');
   const [known]=new H.Planner(0).pick([candidates],review.scores);
   assert.equal(known.raw,'partida');
@@ -80,6 +85,53 @@ test('learning one meaning cannot silently promote another or transfer progress 
   assert.equal(H.aiEntry('!:ko:pt:partida:<b>'),null);
   assert.equal(H.aiEntry('!:ja:pt:partida:경기'),null);
   assert.equal(H.aiEntry('!:ja:pt:partida:出発:extra'),null);
+});
+test('a conjugated verb does not duplicate its object or lose previous progress',()=>{
+  const learning=state({density:100});
+  const read=find(block('A menina leu um livro.'),'leu');
+  for (const answer of ['책을 읽었다','읽는다','읽었어요']) {
+    const entry=C.resolve(read,answer,learning);
+    assert.equal(entry.id,'ler');
+    assert.equal(entry.ko,'읽다');
+  }
+  assert.equal(C.resolve(find(block('O gato bebeu água!'),'bebeu'),'물을 마셨다',learning).ko,'마시다');
+  assert.notEqual(C.resolve(find(block('Ele ganhou dinheiro.'),'ganhou'),'벌었다',learning).id,'ganhar');
+  const old=H.aiId('ko','pt','leu','책을 읽었다');
+  const user=state({density:0},{[H.scoreKey(old)]:100});
+  const hit=find(C.block('A menina leu um livro.','pt',user,'pt'),'leu');
+  assert.equal(C.resolve(hit,'읽었다',user).id,old);
+});
+test('a whole sentence requires the learned senses of every term, including short verbs',()=>{
+  const text='  Eu li um livro. A menina leu um livro!  O gato dormiu?';
+  const {hits,lang}=block(text);
+  const spans=C.sentenceSpans(text,hits,lang);
+  assert.deepEqual(Array.from(spans,s=>s.raw),['Eu li um livro.','A menina leu um livro!','O gato dormiu?']);
+  for(const s of spans)assert.equal(text.slice(s.start,s.start+s.raw.length),s.raw);
+  const scores=new Map([['livro',100],['ler',95]]);
+  assert.equal(C.sentenceRequest(spans[0],scores,''),undefined);
+  for(const h of hits)h.result=h.fallback;
+  assert.equal(C.sentenceRequest(spans[0],scores,''),undefined);
+  scores.set('ler',100);
+  assert.deepEqual({...C.sentenceRequest(spans[0],scores,'Leitura')},
+    {kind:'sentence',source:'pt',sentence:'Eu li um livro.',heading:'Leitura'});
+  assert.equal(C.sentenceRequest(spans[1],scores,''),undefined);
+  scores.set('menina',100);
+  assert.equal(C.sentenceRequest(spans[1],scores,'').sentence,spans[1].raw);
+  spans[1].terms[0].result={id:'different-sense'};
+  assert.equal(C.sentenceRequest(spans[1],scores,''),undefined);
+  assert.equal(C.sentenceRequest(spans[2],scores,''),undefined);
+});
+test('sentence promotion skips missing vocabulary, private input, broken edges and invalid translations',()=>{
+  const complete=(s,left=true,right=true)=>C.sentenceSpans(s,block(s).hits,'pt',left,right);
+  for (const s of ['A menina leu um livro XYZ.', 'A menina leu um livro em conta@example.test.',
+    'A menina leu um livro https://example.test.', 'A menina leu um livro 123456789.', 'O livro é de AB.',
+    'Envio grátis.', 'Data de envio', 'A menina leu um livro '.repeat(20)+'.']) assert.equal(complete(s).length,0,s);
+  assert.equal(complete('A menina leu um livro.',false).length,0);
+  assert.equal(complete('A menina leu um livro',true,false).length,0);
+  assert.equal(complete('A menina leu um livro').length,1);
+  assert.equal(complete('A menina leu um livro. Ela dormiu!',false).length,1);
+  assert.equal(H.validSentence('ko','소녀는 책을 읽었어요!','A menina leu um livro!'),true);
+  for (const s of ['<b>책</b>','악성\n값','abc','',null,'책'.repeat(721)]) assert(!H.validSentence('ko',s,'livro'));
 });
 test('no support for generic network forwarding or untrusted script sources',()=>{
   const manifest=require('../extension/manifest.json');

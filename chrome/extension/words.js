@@ -1064,7 +1064,7 @@ juntamente||함께
 aprender aprendo aprende aprendem aprendi aprendeu aprendemos aprendendo|learn learns learned learnt|배우다
 ensinar ensina ensinam ensinou ensinando|teach teaches taught|가르치다
 estudar estuda estudam estudando estudou|studied studying|공부하다
-ler leio lê leem leu lendo|read reads|읽다
+ler leio lê leem li leu lemos leram lendo|read reads|읽다
 escrever escrevo escreve escrevem escreveu escrevendo|write writes wrote written|쓰다
 falar falo falam falou falando|speak speaks spoke spoken speaking|말하다
 ouvir ouço ouve ouvem ouviu ouvindo|hear hears heard|듣다
@@ -1089,7 +1089,7 @@ decidir decido decide decidem decidiu|decide decides decided|결정하다
 encontrar encontra encontram encontrou encontrei|find finds found|찾다
 procurar procuro procura procuram procurou buscar|search searches searched searching|찾다
 descobrir descubro descobre descobriu descobriram|discover discovers discovered|발견하다
-ver vejo vê veem viu vimos|see sees saw seen seeing|보다
+ver vejo vê veem vi viu vimos viram|see sees saw seen seeing|보다
 olhar olha olham olhou olhando|look looks looked looking|보다
 mostrar mostro mostra mostram mostrou mostrando|show shows showed shown|보여 주다
 querer quero quer queremos querem|want wants wanted|원하다
@@ -1106,7 +1106,7 @@ nascer nasceu nasceram|born|태어나다
 crescer cresce crescem cresceu crescendo|grow grows grew grown|자라다
 morrer morreu morreram|die dies died dying|죽다
 comer come comem comemos comeu comendo|eat eats ate eaten eating|먹다
-beber bebo bebe bebem bebeu bebendo|drank drinking|마시다
+beber bebo bebe bebem bebi bebeu bebemos beberam bebendo|drank drinking|마시다
 cozinhar cozinho cozinham cozinhou cozinhando|cook cooks cooked cooking|요리하다
 preparar prepara preparam preparou preparando|prepare prepares prepared preparing|준비하다
 dormir durmo dorme dormem dormiu dormindo|sleeps slept sleeping|자다

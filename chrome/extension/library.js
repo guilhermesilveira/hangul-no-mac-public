@@ -21,6 +21,12 @@ for (const id of ['target','language','source']) {
   }
 }
 let configuredURL = '';
+function outdated() {
+  $('update-reader').hidden = false;
+  for (const el of $('connection').querySelectorAll('input,button')) el.disabled = true;
+  connectionStatus('Recarregue a extensão antes de configurar o servidor.', true);
+}
+$('reload-reader').onclick = () => chrome.runtime.reload();
 function connectionStatus(text,error = false) {
   const el = $('connection-status');
   el.textContent = text;
@@ -28,7 +34,17 @@ function connectionStatus(text,error = false) {
   el.hidden = !text;
 }
 async function loadConnection() {
-  const info = await HN.send({type:'connection'});
+  let info;
+  try {
+    info = await HN.send({type:'connection'});
+  } catch (err) {
+    if (err.message === 'Ação desconhecida.' || /context invalidated|receiving end does not exist/i.test(err.message)) {
+      outdated();
+      return;
+    }
+    throw err;
+  }
+  if (info.protocol !== 2) { outdated(); return; }
   configuredURL = info.url;
   $('server-url').value = info.url;
   $('server-token').value = '';
@@ -65,6 +81,7 @@ $('server-url').oninput = () => {
   $('server-token').placeholder = $('server-url').value === configuredURL ? 'Token salvo neste perfil' : 'Cole o token';
 };
 async function configure(action) {
+  if (!$('update-reader').hidden) return;
   const url = $('server-url').value.trim();
   const token = $('server-token').value.trim();
   const controls = [...$('connection').querySelectorAll('input,button')];
@@ -82,8 +99,11 @@ async function configure(action) {
     await Promise.all([loadConnection(),load()]);
     connectionStatus(action === 'save' ? 'Conexão confirmada. A tradução por contexto está ativa.' :
       action === 'pause' ? 'Servidor pausado. O acesso foi mantido neste perfil.' : 'URL e token removidos deste perfil.');
-  } catch (err) { connectionStatus(err.message,true); }
-  finally { for (const el of controls) el.disabled = false; }
+  } catch (err) {
+    if (err.message === 'Ação desconhecida.') outdated();
+    else connectionStatus(err.message,true);
+  }
+  finally { for (const el of controls) el.disabled = !$('update-reader').hidden; }
 }
 $('connection').onsubmit = event => { event.preventDefault(); configure('save'); };
 $('disconnect').onclick = () => configure('pause');
