@@ -1,5 +1,9 @@
 # Instruções do projeto
 
+## Testes
+
+Nos testes automatizados (app macOS, extensão e servidor), simule traduções, chamadas de rede e respostas de modelos. Não execute modelos de IA (locais ou remotos), não chame o Ollama nem APIs externas e não consuma tokens durante os testes.
+
 ## Commits
 
 Ao terminar uma mudança e conferir os testes, faça o commit e o push na `main` deste repositório. Não deixe trabalho pronto só na pasta local.
